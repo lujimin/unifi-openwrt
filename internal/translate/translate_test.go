@@ -4,6 +4,7 @@ package translate
 
 import (
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -120,6 +121,8 @@ func TestPlanChanges(t *testing.T) {
 
 func TestHTMode(t *testing.T) {
 	for in, want := range map[[2]string]string{
+		{"11nght20", "HE20"}: "HE20", {"11nght40", "HE20"}: "HE40", {"11nght20", "HE40"}: "HE20",
+		{"11nght40", "HT20"}: "HT40",
 		{"11nght20", "HT20"}: "HT20", {"11naht80", "VHT80"}: "VHT80", {"11naht40", "VHT80"}: "VHT40", {"11naht40", "HT40"}: "HT40",
 		// An 802.11ax radio (OpenWrt's default HE80) must not drop to HT80,
 		// which wifi-scripts reject; HT has no 80 MHz.
@@ -555,5 +558,124 @@ func TestForce11k(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("%s: ieee80211k = %q, want %q", name, got, tc.want)
 		}
+	}
+}
+
+func TestSingle5GHz(t *testing.T) {
+	c := ParseCfg(`radio.1.phyname=wifi1
+radio.1.ieee_mode=11naht80
+wireless.1.parent=wifi1
+wireless.1.devname=ath0
+wireless.1.ssid=test20
+wireless.2.parent=wifi1
+wireless.2.devname=ath1
+wireless.2.ssid=test10
+wireless.3.parent=wifi1
+wireless.3.devname=ath2
+wireless.3.ssid=testNative
+bridge.1.devname=br0.20
+bridge.1.port.1.devname=ath0
+bridge.2.devname=br0.10
+bridge.2.port.1.devname=ath1
+`)
+	for _, mode := range []string{"VHT80", "HE80"} {
+		t.Run(mode, func(t *testing.T) {
+			u := ParseUCI(filteredBridge)
+			u["wireless.radio1"] = "wifi-device"
+			u["wireless.radio1.band"] = "5g"
+			u["wireless.radio1.htmode"] = mode
+			f := Features{WiFi5VLAN: "20", VLANBridge: "br-lan", UplinkPort: "wan",
+				Phys:     map[string]string{"wifi0": "2g", "wifi1": "5g"},
+				Sections: map[string]string{"wifi1": "radio1"}}
+			r := Plan(c, u, f)
+			if r.Err != nil {
+				t.Fatal(r.Err)
+			}
+			got := map[string]string{}
+			for _, op := range r.Ops {
+				if strings.HasSuffix(op.Key, ".network") {
+					got[op.Key] = op.Value
+				}
+			}
+			want := map[string]string{
+				"wireless.unifi_radio1_1.network": "uow_if20",
+				"wireless.unifi_radio1_2.network": "staff",
+				"wireless.unifi_radio1_3.network": "lan",
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("assignments: %v", got)
+			}
+			f.Phys, f.Sections = nil, nil
+			if fallback := Plan(c, u, f); !reflect.DeepEqual(fallback.Ops, r.Ops) || fallback.Err != nil {
+				t.Fatal("missing radio metadata changed single-radio assignments")
+			}
+		})
+	}
+}
+
+func TestSplit5GHz(t *testing.T) {
+	u := ParseUCI(cur + filteredBridge + `wireless.radio1.htmode='HE160'
+wireless.radio2.htmode='VHT80'
+wireless.radio2.disabled='0'
+wireless.old=wifi-iface
+wireless.old.mode='ap'
+wireless.old.device='radio1'
+wireless.old.ssid='test20'
+`)
+	c := ParseCfg(`radio.1.phyname=wifi0
+radio.2.phyname=wifi1
+radio.3.phyname=wifi2
+bridge.1.devname=br0.20
+bridge.2.devname=br0.10
+`)
+	for i, row := range []struct{ phy, vlan, ssid string }{
+		{"wifi0", "1", "test20"}, {"wifi0", "2", "test10"},
+		{"wifi1", "1", "test20"}, {"wifi2", "1", "test20"},
+		{"wifi2", "2", "test10"}, {"wifi1", "2", "test10"},
+		{"wifi2", "", "testNative"}, {"wifi1", "1", "testSingle"},
+	} {
+		n := strconv.Itoa(i + 1)
+		w := "wireless." + n + "."
+		c[w+"parent"], c[w+"ssid"], c[w+"devname"] = row.phy, row.ssid, "ath"+n
+		if row.vlan != "" {
+			c["bridge."+row.vlan+".port."+n+".devname"] = "ath" + n
+		}
+	}
+	f := Features{WiFi5VLAN: "20", UplinkPort: "wan", VLANBridge: "br-lan",
+		Phys:     map[string]string{"wifi0": "2g", "wifi1": "5g", "wifi2": "5g"},
+		Sections: map[string]string{"wifi0": "radio0", "wifi1": "radio1", "wifi2": "radio2"}}
+	r := Plan(c, u, f)
+	if r.Err != nil {
+		t.Fatal(r.Err)
+	}
+	got := map[string]string{}
+	for _, op := range r.Ops {
+		if strings.HasSuffix(op.Key, ".network") || op.Key == "wireless.old.disabled" {
+			got[op.Key] = op.Value
+		}
+	}
+	want := map[string]string{
+		"wireless.unifi_radio0_1.network": "uow_if20",
+		"wireless.unifi_radio0_2.network": "staff",
+		"wireless.unifi_radio2_4.network": "uow_if20",
+		"wireless.unifi_radio1_6.network": "staff",
+		"wireless.unifi_radio1_7.network": "lan",
+		"wireless.unifi_radio2_8.network": "uow_if20",
+		"wireless.old.disabled":           "1",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("assignments: %v", got)
+	}
+	f.VLANBridge = ""
+	if r := Plan(c, u, f); r.Err != nil {
+		t.Fatal(r.Err)
+	}
+	u["wireless.radio2.htmode"] = "HE80"
+	if r := Plan(c, u, f); r.Err == nil || len(r.Ops) > 0 {
+		t.Fatal("expected rejection for ambiguous radios")
+	}
+	f.WiFi5VLAN = ""
+	if r := Plan(c, u, f); r.Err != nil {
+		t.Fatal(r.Err)
 	}
 }

@@ -27,4 +27,13 @@ users.4.status=enabled
 	if len(notes) != 3 {
 		t.Fatalf("notes %v", notes)
 	}
+	c["sshd.1.status"] = "enabled"
+	c["sshd.status"] = "disabled"
+	if users, _ := Users(c); len(users) != 0 {
+		t.Error("disabled device SSH must suppress all device logins")
+	}
+	c["sshd.status"] = "enabled"
+	if users, _ := Users(c); len(users) != 1 || users[0] != u[0] {
+		t.Error("re-enabling device SSH must restore the configured login")
+	}
 }

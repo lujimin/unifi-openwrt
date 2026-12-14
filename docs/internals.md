@@ -269,6 +269,10 @@ A requested feature the AP lacks is left off and noted ("clamped").
 
 ### Mapping
 
+For `11nght` (2.4 GHz) and `11naht` (5 GHz), the AP keeps its current
+VHT, HE or EHT mode at the requested width. For example, `11nght40`
+changes `HE20` to `HE40`.
+
 | system_cfg | OpenWrt |
 |---|---|
 | `radio.N.channel`, `ieee_mode` (`11nght20`, `11naht40`, `11acvht80`, ...), `txpower_mode` (`auto`/`high`/`medium`/`low`/`custom`), `txpower` (`auto` or dBm, used only with `custom` or when no mode is sent), `countrycode` | `wifi-device` `channel`, `htmode`, `txpower` (deleted for `auto`/`high` = the country's maximum; `medium` = maximum - 6 dB, `low` = maximum - 12 dB, never below the radio's minimum or 1; Ubiquiti does not publish its exact values, so these are an approximation within the range genuine APs use; with an unknown maximum the radio stays at maximum and a note is logged), `country`. With `channel` `auto` on 2.4 GHz the `wifi-device` also gets `channels` `1 6 11`, as a UniFi AP chooses (hostapd left alone also takes 12 and 13 where the country allows them); a channel from the controller removes the list. Each reported radio maps to its own `wifi-device` (from `ubus call network.wireless status`), so two radios of one band (5 GHz low and high) stay apart; without that status a band maps to its first `wifi-device`. Never by phy number (phys can renumber after a reboot) |
@@ -290,7 +294,7 @@ A requested feature the AP lacks is left off and noted ("clamped").
 | `mesh.*`, the `vwire` VAP | mesh-uplink watcher. See [Mesh](#mesh-wireless-uplink) |
 | `system.timezone`, `ntpclient.N.server` | `system.@system[0].timezone`, `system.ntp.server`. The daemon also compares the AP's clock with the controller's once a minute (`server_time_in_utc` in every reply). More than 30 s apart: It restarts `sysntpd`, and if the clock is still off two minutes later it sets the controller's time. Reason: On an AP with a DHCP address, OpenWrt can start the jailed `ntpd` before the lease arrives; the jail keeps the empty `resolv.conf` of that moment, so `ntpd` never resolves its servers and the clock stays wrong after every boot |
 | `netconf`, `dhcpc`, `route`, `resolv` (management IP) | `network.lan` `proto dhcp` or `static` (`ipaddr`, `netmask`, `gateway`, `dns`). A static address other than the one the daemon reaches the AP on is refused |
-| `users.N` (site Device SSH Authentication, sha512-crypt) | extra uid-0 logins in `/etc/passwd` / `/etc/shadow`; only accounts listed in `/etc/unifi-openwrt/users` are touched, never root or system accounts |
+| `users.N` (site Device SSH Authentication, sha512-crypt) | extra uid-0 logins in `/etc/passwd` / `/etc/shadow`; `sshd.status=disabled` requests an empty login list even when `users.status=enabled`. On apply this removes only accounts the daemon tracks in `/etc/unifi-openwrt/users`. A missing SSH status keeps the usual user checks. OpenWrt’s SSH service and root account are independent. |
 | `syslog.remote.*` | Plain: `logd` with `log_ip` / `log_port` / `log_proto`; encrypted: The daemon forwards itself ([Encrypted remote syslog](#encrypted-remote-syslog)) |
 | `snmp.*` (`version`, `community`, `user.N`) | `/etc/unifi-openwrt/snmpd.conf` (mode 600) and an snmpd procd instance while it exists. OpenWrt's `snmpd` package is `snmpd-nossl`, so SNMPv3 auth/priv is not available |
 | `ledbar.*` | LED colour and brightness ([Status LED](#status-led)) |
@@ -810,6 +814,48 @@ port list.
   no DHCP, DNS or RA from the AP.
 - The WLAN's wifi-ifaces get `network uow<vid>`.
 - `uow*` sections are deleted again when the VLAN goes away.
+
+### Split 5 GHz WLANs by VLAN
+
+Set `option wifi5_vlan '20'` (`-wifi5-vlan 20` in uow or owplan) to put
+only VLAN 20 on the 5 GHz VHT radio. Other 5 GHz WLANs, including untagged
+ones, use the HE radio. The 2.4 GHz assignments follow the controller.
+The default is empty and keeps the controller's assignments on both bands.
+
+On an AP with a single 5 GHz radio, all 5 GHz WLANs use that radio even
+when `wifi5_vlan` is set. With two 5 GHz radios the split needs one VHT
+and one HE radio in the current UCI configuration. Check the plan with `apply '0'` first. Applying the split
+can reload Wi-Fi and disables old copies on the other radio.
+
+### Bridge VLAN filtering
+
+On an AP that already uses bridge VLAN filtering, set these options in
+`/etc/config/unifi-openwrt` and restart the service. Check the plan with
+`apply '0'` first. Applying a change can reload the network and Wi-Fi.
+
+```
+option vlan_mode 'bridge-filtering'
+option vlan_bridge 'br-lan'
+option uplink_port 'wan'
+```
+
+The default mode uses separate bridges as above. In `bridge-filtering`
+mode (`-vlan-bridge br-lan -uplink-port wan` for `uow` and `owplan`),
+the uplink must be a member of the bridge. The AP must already have
+filtering enabled and a working management interface.
+
+- A tagged WLAN uses the named interface on `br-lan.<vid>`, even when
+  that interface is `lan`. Management IP settings still follow the
+  controller. Untagged WLANs use `lan`.
+- An existing bridge VLAN must include the tagged uplink and allow local
+  access. A conflict or an ambiguous interface stops the UCI plan.
+- A missing VLAN gets a `uow_bv<vid>` bridge-vlan section with just
+  `wan:t`. A missing interface gets `uow_if<vid>` with `proto none`.
+  Allow the tag on the upstream switch too.
+- The daemon marks its sections with `uow_managed '1'`. It cleans up
+  unused, unmodified sections when the VLAN disappears from the controller.
+  References in network and wireless configuration (even disabled WLANs)
+  keep the sections in place.
 
 ### Not built
 

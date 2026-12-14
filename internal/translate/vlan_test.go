@@ -11,15 +11,15 @@ func TestVLAN(t *testing.T) {
 		"bridge.1.devname": "br0", "bridge.1.port.1.devname": "eth0", "bridge.1.port.2.devname": "wifi0ap0",
 		"bridge.2.devname": "br0.77", "bridge.2.port.1.devname": "wifi0ap5", "bridge.2.port.3.devname": "eth0.77",
 	}
-	netOf, ids := vlanNetworks(cfg)
-	if netOf["wifi0ap5"] != "uow77" || netOf["wifi0ap0"] != "" || len(ids) != 1 || ids[0] != "77" {
-		t.Fatalf("vlanNetworks: %v %v", netOf, ids)
+	idOf, ids := vapVLANs(cfg)
+	if idOf["wifi0ap5"] != "77" || idOf["wifi0ap0"] != "" || len(ids) != 1 || ids[0] != "77" {
+		t.Fatalf("vapVLANs: %v %v", idOf, ids)
 	}
 	cur := UCI{"network.cfg030f15": "device", "network.cfg030f15.name": "br-lan", "network.cfg030f15.ports": "lan1",
 		"network.lan": "interface", "network.uow12": "interface", "network.uowvlan12": "device", "network.uowvlan12.name": "br-uow12"}
 	var r Result
 	got := map[string]string{}
-	for _, o := range planVLAN(cfg, cur, "", &r) {
+	for _, o := range planVLAN(ids, cur, "", &r) {
 		switch {
 		case o.Del:
 			got[o.Key] = "<del>"
@@ -49,7 +49,7 @@ func TestVLAN(t *testing.T) {
 	cur2 := UCI{"network.d": "device", "network.d.name": "br-lan", "network.d.ports": "lan1",
 		"network.uowvlan77": "device", "network.uowvlan77.name": "br-uow77", "network.uowvlan77.type": "bridge",
 		"network.uowvlan77.ports": "lan1.77", "network.uow77": "interface", "network.uow77.device": "br-uow77", "network.uow77.proto": "none"}
-	if ops := planVLAN(cfg, cur2, "", &r); len(ops) != 0 {
+	if ops := planVLAN(ids, cur2, "", &r); len(ops) != 0 {
 		t.Errorf("idempotent: %v", ops)
 	}
 }
@@ -62,7 +62,8 @@ func TestVLANUplinkPort(t *testing.T) {
 	cur := UCI{"network.d": "device", "network.d.name": "br-lan", "network.d.ports": "lan wan"}
 	var r Result
 	got := ""
-	for _, o := range planVLAN(cfg, cur, "wan", &r) {
+	_, ids := vapVLANs(cfg)
+	for _, o := range planVLAN(ids, cur, "wan", &r) {
 		if o.Key == "network.uowvlan77.ports" && len(o.List) == 1 {
 			got = o.List[0]
 		}

@@ -24,7 +24,8 @@ var (
 // Users returns the admin logins from system_cfg (enabled, with a valid name
 // and crypt hash, not an AP system account) and notes about skipped ones.
 func Users(cfg Cfg) ([]User, []string) {
-	if cfg["users.status"] != "enabled" {
+	// UniFi can keep users and individual sshd entries enabled when SSH is off.
+	if cfg["users.status"] != "enabled" || cfg["sshd.status"] == "disabled" {
 		return nil, nil
 	}
 	var out []User

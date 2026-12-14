@@ -62,6 +62,8 @@ func main() {
 	hostname := flag.String("hostname", "OpenWrt", "hostname reported to the controller")
 	wifiCaps := flag.Int("wifi-caps", 0, "UNIFI_WIFI_CAP bitmap to claim (131072 = WPA3); only what the AP can do")
 	uplinkName := flag.String("uplink-port", "", "port that is always the uplink (e.g. wan); empty = the port the gateway is behind")
+	flag.StringVar(&wifi5VLAN, "wifi5-vlan", "", "on dual 5 GHz, use VHT for this VLAN and HE for the rest")
+	flag.StringVar(&vlanBridge, "vlan-bridge", "", "existing VLAN-aware bridge for tagged WLANs (requires -uplink-port)")
 	flag.BoolVar(&force11k, "force-11k", false, "802.11k on for every WLAN, also when the controller leaves it off (its UI has no switch for it)")
 	flag.BoolVar(&meshUplink, "mesh-uplink", false, "join the site's mesh as a wireless uplink when no cable has link (AP-side watcher)")
 	flag.IntVar(&hwCaps, "hw-caps", 0, "hw_caps to claim (2 = LED colour, 16384 = LED brightness); 0 = the model's")
@@ -722,6 +724,10 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
 	refused := filepath.Join(filepath.Dir(cfgPath), "network-refused.txt")
 	sig := netSig(r.Ops)
 	if old, err := os.ReadFile(refused); err == nil && sig != "" && string(old) == sig {
+		if vlanBridge != "" {
+			log.Print("VLAN bridge: skipping plan that previously lost connectivity")
+			return
+		}
 		r.Ops = slices.DeleteFunc(r.Ops, isNetOp)
 		r.Notes = append(r.Notes, "network: these IP settings cut the AP off from the controller before and were rolled back: not applied again (give the AP a fixed IP in the UniFi, or put a DHCP server on its network)")
 		sig = ""
@@ -888,8 +894,11 @@ func plan(ap *openwrt.Client, cfgPath string) (translate.Result, error) {
 	f.AutoChannel = acsPicks
 	f.APAddr = apHost
 	f.UplinkPort = uplinkPort
+	f.VLANBridge = vlanBridge
+	f.WiFi5VLAN = wifi5VLAN
 	f.Force11k = force11k
-	return translate.Plan(translate.ParseCfg(string(cfg)), translate.ParseUCI(string(out)), f), nil
+	r := translate.Plan(translate.ParseCfg(string(cfg)), translate.ParseUCI(string(out)), f)
+	return r, r.Err
 }
 
 // runAction carries out a controller action on the real AP.
@@ -978,7 +987,7 @@ func waitForAP(ap *openwrt.Client, x *device.Session) {
 var apHost string
 
 // uplinkPort: -uplink-port, also used by planVLAN for tagged VLAN bridges.
-var uplinkPort string
+var uplinkPort, vlanBridge, wifi5VLAN string
 
 // force11k: -force-11k.
 var force11k bool

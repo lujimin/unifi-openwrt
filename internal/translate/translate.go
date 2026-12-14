@@ -87,6 +87,7 @@ func mask(v string, secret bool) string {
 
 // Result is the plan plus what was deliberately not translated.
 type Result struct {
+	Err       error // unsafe network topology: do not apply any part of the plan
 	Ops       []Op
 	Notes     []string   // decisions and clamps worth reading
 	Skipped   []string   // system_cfg sections not handled (yet)
@@ -121,6 +122,8 @@ func Handled(section string) bool { return handled[section] }
 type Features struct {
 	APAddr     string // address the daemon reaches the AP on (static IPs must keep it)
 	UplinkPort string // explicit uplink port (-uplink-port) for tagged VLAN bridges; empty = first br-lan port
+	VLANBridge string // existing VLAN-aware bridge; empty = separate bridges
+	WiFi5VLAN  string // on dual 5 GHz, reserve the VHT radio for this VLAN
 	K, V, R    bool
 	// Force11k: 802.11k on for every WLAN, whatever the controller sends
 	// (-force-11k). The controller's WLAN field rrm_enabled has no switch
@@ -154,6 +157,82 @@ type Features struct {
 	// type off too (openwrt.SiblingFT says why). Used only with FTRelay:
 	// without it this AP is in a mobility domain of its own.
 	NoFTPSK, NoFTSAE map[string]bool
+}
+
+// split5GHz picks one controller entry per (SSID, target radio). Prefer
+// the copy already on the target so its per-VAP settings take precedence.
+func split5GHz(cfg Cfg, cur UCI, f Features, bands, vlans map[string]string) (map[string]string, error) {
+	if !validVID(f.WiFi5VLAN) {
+		return nil, fmt.Errorf("invalid wifi5_vlan %q", f.WiFi5VLAN)
+	}
+	// A single 5 GHz radio carries every WLAN. Count the AP's radios
+	// when available: the controller may only configure one of a pair.
+	phys := f.Phys
+	if phys == nil {
+		phys = bands
+	}
+	count := 0
+	for _, band := range phys {
+		if band == "5g" {
+			count++
+		}
+	}
+	if count == 1 {
+		return nil, nil
+	}
+
+	var vht, he string
+	for phy, band := range bands {
+		if band != "5g" {
+			continue
+		}
+		sec := f.Sections[phy]
+		mode := cur["wireless."+sec+".htmode"]
+		switch {
+		case strings.HasPrefix(mode, "VHT") && vht == "":
+			vht = sec
+		case strings.HasPrefix(mode, "HE") && he == "":
+			he = sec
+		default:
+			return nil, fmt.Errorf("wifi5_vlan: unexpected 5 GHz radio %q with mode %q", sec, mode)
+		}
+	}
+	if vht == "" || he == "" {
+		return nil, fmt.Errorf("wifi5_vlan needs one VHT and one HE radio on 5 GHz")
+	}
+
+	type wlan struct{ ssid, radio string }
+	chosen := map[wlan]string{}
+	target := map[string]string{}
+	for _, n := range indices(cfg, "wireless") {
+		w := "wireless." + n + "."
+		phy := cfg[w+"parent"]
+		if bands[phy] != "5g" || cfg[w+"usage"] == "uplink" || cfg[w+"vwire"] == "enabled" || cfg[w+"vport"] == "enabled" {
+			continue
+		}
+		sec := he
+		id := vlans[cfg[w+"devname"]]
+		if id == f.WiFi5VLAN {
+			sec = vht
+		}
+		ssid := cfg[w+"ssid"]
+		if ssid == "" {
+			ssid = cfg["aaa."+n+".ssid"]
+		}
+		key := wlan{ssid, sec}
+		if prev := chosen[key]; prev != "" {
+			if vlans[cfg["wireless."+prev+".devname"]] != id {
+				return nil, fmt.Errorf("wifi5_vlan: conflicting VLANs for wireless.%s and wireless.%s", prev, n)
+			}
+			if f.Sections[phy] != sec {
+				continue
+			}
+			delete(target, prev)
+		}
+		chosen[key] = n
+		target[n] = sec
+	}
+	return target, nil
 }
 
 // Plan computes the UCI changes that make the AP match system_cfg. Settings
@@ -255,7 +334,23 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
 	// --- WLANs: aaa.N (security) + wireless.N (vap) per radio ---
 	type iface struct{ ssid, device string }
 	wanted := map[iface]bool{}
-	vlanNet, _ := vlanNetworks(cfg) // VAP devname -> network of its VLAN (vlan.go)
+	vlanNet, ids := vapVLANs(cfg)
+	var split map[string]string
+	if f.WiFi5VLAN != "" {
+		var err error
+		split, err = split5GHz(cfg, cur, f, phyBand, vlanNet)
+		if err != nil {
+			return Result{Err: err}
+		}
+	}
+	if f.VLANBridge == "" {
+		for vap, id := range vlanNet {
+			vlanNet[vap] = "uow" + id
+		}
+		r.Ops = append(r.Ops, planVLAN(ids, cur, f.UplinkPort, &r)...)
+	} else if err := planBridgeVLAN(cur, f, vlanNet, ids, &r); err != nil {
+		return Result{Err: err}
+	}
 	radioRates := map[string][]wlanRate{}
 	for _, n := range indices(cfg, "wireless") {
 		w, a := "wireless."+n+".", "aaa."+n+"."
@@ -280,6 +375,12 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
 		ssid := cfg[w+"ssid"]
 		if ssid == "" {
 			ssid = cfg[a+"ssid"]
+		}
+		if split != nil && band == "5g" {
+			sec = split[n]
+			if sec == "" {
+				continue
+			}
 		}
 		wanted[iface{ssid, sec}] = true
 		ifs := findIface(cur, sec, ssid)
@@ -440,7 +541,6 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
 
 	r.Ops = append(r.Ops, planSystem(cfg, cur, &r)...)
 	r.Ops = append(r.Ops, planNetwork(cfg, cur, f.APAddr, &r)...)
-	r.Ops = append(r.Ops, planVLAN(cfg, cur, f.UplinkPort, &r)...)
 
 	seen := map[string]bool{}
 	for k := range cfg {
@@ -535,9 +635,9 @@ func indices(cfg Cfg, top string) []string {
 }
 
 // htmode maps UniFi ieee_mode (11nght20, 11naht40, 11acvht80, ...) to
-// OpenWrt htmode. On a 5 GHz radio that already runs VHT, HE or EHT, n-mode
-// widths keep that mode at the new width (the UniFi names a U7PG2's AC radio
-// "na"). HT has no 80 or 160 MHz, so those widths are at least VHT.
+// OpenWrt htmode. UniFi can use "ng" or "na" even on newer radios.
+// Keep the current VHT, HE or EHT mode at the requested width.
+// HT has no 80 or 160 MHz, so those widths are at least VHT.
 func htmode(mode, cur string) string {
 	if mode == "" {
 		return ""
@@ -555,7 +655,7 @@ func htmode(mode, cur string) string {
 	case strings.Contains(mode, "vht"):
 		return "VHT" + width
 	}
-	if strings.Contains(mode, "na") {
+	if strings.Contains(mode, "na") || strings.Contains(mode, "ng") {
 		for _, fam := range []string{"EHT", "HE", "VHT"} {
 			if strings.HasPrefix(cur, fam) {
 				return fam + width

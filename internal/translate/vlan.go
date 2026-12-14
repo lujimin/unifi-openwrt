@@ -26,15 +26,15 @@ import (
 
 var vlanBridge = regexp.MustCompile(`\.(\d{1,4})$`)
 
-// vlanNetworks: VAP devname -> OpenWrt network name, and the VLAN ids in use.
-func vlanNetworks(cfg Cfg) (map[string]string, []string) {
+// vapVLANs: VAP devname -> VLAN ID, and the VLAN ids in use.
+func vapVLANs(cfg Cfg) (map[string]string, []string) {
 	vaps := map[string]bool{}
 	for _, n := range indices(cfg, "wireless") {
 		if d := cfg["wireless."+n+".devname"]; d != "" {
 			vaps[d] = true
 		}
 	}
-	netOf := map[string]string{}
+	idOf := map[string]string{}
 	seen := map[string]bool{}
 	for _, n := range indices(cfg, "bridge") {
 		m := vlanBridge.FindStringSubmatch(cfg["bridge."+n+".devname"])
@@ -43,7 +43,7 @@ func vlanNetworks(cfg Cfg) (map[string]string, []string) {
 		}
 		for k, v := range cfg {
 			if strings.HasPrefix(k, "bridge."+n+".port.") && strings.HasSuffix(k, ".devname") && vaps[v] {
-				netOf[v] = "uow" + m[1]
+				idOf[v] = m[1]
 				seen[m[1]] = true
 			}
 		}
@@ -53,12 +53,11 @@ func vlanNetworks(cfg Cfg) (map[string]string, []string) {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	return netOf, ids
+	return idOf, ids
 }
 
 // planVLAN creates or removes the per-VLAN bridge and interface.
-func planVLAN(cfg Cfg, cur UCI, uplinkPort string, r *Result) []Op {
-	_, ids := vlanNetworks(cfg)
+func planVLAN(ids []string, cur UCI, uplinkPort string, r *Result) []Op {
 	// the cable port: explicit -uplink-port when set, else the first port of br-lan
 	port := uplinkPort
 	if port == "" {

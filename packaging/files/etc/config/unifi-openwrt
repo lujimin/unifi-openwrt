@@ -29,6 +29,11 @@ config unifi 'main'
 	# is behind, else the first lan port with link). WLANs on a VLAN are tagged
 	# on this port too (empty = the first port of br-lan).
 	option uplink_port ''
+	# bridge-filtering uses an existing VLAN-aware bridge. Set uplink_port too.
+	option vlan_mode 'default'
+	option vlan_bridge 'br-lan'
+	# Dual 5 GHz only: put this VLAN on VHT and the rest on HE. Empty follows UniFi.
+	option wifi5_vlan ''
 	# 1 = 802.11k (neighbour reports) on for every WLAN, also when the
 	# controller leaves it off: its UI has no switch for 802.11k. Needs the
 	# full wpad

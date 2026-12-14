@@ -86,7 +86,9 @@ device.
    `ssh_port` (adoption SSH responder, default 2222), `hw_caps`,
    `inform_every`, `led_idle`, `force_11k` (802.11k on for every WLAN, see
    [What works](#what-works)), `uplink_port` (the port that is always the
-   uplink, e.g. `wan`; VLANs are tagged on it too), `console` (one more address that may adopt over SSH;
+   uplink, e.g. `wan`; VLANs are tagged on it too),
+   [`vlan_mode` and `vlan_bridge`](docs/internals.md#bridge-vlan-filtering)
+   (reuse an existing VLAN-aware bridge), `console` (one more address that may adopt over SSH;
    the controller in the inform URL always may), `ft_relay` (fast roaming
    with UniFi APs, on by default) and `ft_verbose`.
 5. **Adopt.** The AP shows up in the UniFi as pending adoption, with the
