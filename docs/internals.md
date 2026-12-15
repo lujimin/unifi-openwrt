@@ -197,7 +197,8 @@ are not UCI (nftables, tc, usteer, snmpd, hostapd runtime lists).
 
 ### How a change is applied
 
-1. **Plan.** `translate.Plan(system_cfg, current UCI, features)` returns a
+1. **Plan.** If AP data collection or a capability probe fails, the daemon
+   skips this sync before applying changes. `translate.Plan(system_cfg, current UCI, features)` returns a
    list of UCI operations plus notes (clamps, skipped sections). Secrets
    (passphrases, password hashes) are compared by hash and never printed.
 2. **Log-only by default.** Without `-apply` (UCI `option apply '0'`) the
@@ -823,9 +824,11 @@ all managed radios of `linksys,*` boards, even when the controller sends
 another country. Use this build only where the US domain is appropriate.
 Restricting channels does not enforce local power limits.
 
-On the MX5300, the high-band radio uses fixed channel 149 with no
-channel list. A 160 MHz request on that radio becomes 80 MHz. The low-band
-radio follows the controller's channel and width.
+On the MX5300, each radio keeps its current Wi-Fi generation when the
+controller changes the width. The high-band radio uses fixed channel 149
+with no channel list. A 160 MHz request on that radio becomes 80 MHz.
+The low-band 5 GHz radio uses automatic selection if the requested channel
+is unavailable and ignores unavailable cached fallback channels.
 
 On other Linksys boards, keep the requested 5 GHz width. Intersect the
 radio's available channels with 36–64 and 149–161, keeping only complete

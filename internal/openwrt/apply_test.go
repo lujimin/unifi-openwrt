@@ -14,6 +14,13 @@ import (
 	"github.com/antoniocosta/unifi-openwrt/internal/translate"
 )
 
+func TestFeaturesRequiresSnapshot(t *testing.T) {
+	cl := NewClient(Target{KeyFile: filepath.Join(t.TempDir(), "missing")})
+	if _, err := cl.Features(); err == nil || !strings.Contains(err.Error(), "collecting AP snapshot") {
+		t.Fatalf("expected snapshot failure, got %v", err)
+	}
+}
+
 func TestUCIBatchQuoting(t *testing.T) {
 	b, err := UCIBatch([]translate.Op{
 		{Key: "wireless.ap0.dtim_period", Value: "1"},

@@ -34,7 +34,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	f := cl.Features()
+	f, err := cl.Features()
+	if err != nil {
+		log.Fatal(err)
+	}
 	f.VLANBridge, f.UplinkPort = *bridge, *port
 	f.APAddr, _, _ = net.SplitHostPort(*addr)
 	fmt.Printf("AP hostapd features: %+v\n", f)

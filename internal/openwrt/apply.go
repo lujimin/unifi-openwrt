@@ -514,20 +514,31 @@ tr '\0' '\n' < "$b" | grep -qx bss_transition && echo 11v
 true`
 
 // Features reports what the AP's hostapd supports, plus its radios.
-func (cl *Client) Features() translate.Features {
-	out, _ := cl.Run(featureScript)
+func (cl *Client) Features() (translate.Features, error) {
+	snap, err := cl.Collect()
+	if err != nil {
+		return translate.Features{}, fmt.Errorf("collecting AP snapshot: %w", err)
+	}
+	if len(snap.Radios) == 0 && len(snap.OffRadios) == 0 {
+		return translate.Features{}, fmt.Errorf("AP snapshot contains no radios")
+	}
+	out, err := cl.Run(featureScript)
+	if err != nil {
+		return translate.Features{}, fmt.Errorf("probing hostapd: %w", err)
+	}
 	has := map[string]bool{}
 	for _, l := range strings.Fields(string(out)) {
 		has[l] = true
 	}
 	f := translate.Features{K: has["11k"], V: has["11v"], R: has["11r"]}
-	if snap, err := cl.Collect(); err == nil {
-		f.Phys, f.Sections, f.TxPower = snap.RadioNames(), snap.RadioSections(), snap.RadioTxPower()
-		f.BoardName = snap.BoardName
-		if f.IsLinksys() {
-			channels, _ := cl.Run(channelProbe5GHz)
-			f.Channels5GHz = radioChannels5GHz(snap.Radios, string(channels))
+	f.Phys, f.Sections, f.TxPower = snap.RadioNames(), snap.RadioSections(), snap.RadioTxPower()
+	f.BoardName = snap.BoardName
+	if f.IsLinksys() {
+		channels, err := cl.Run(channelProbe5GHz)
+		if err != nil {
+			return translate.Features{}, fmt.Errorf("probing 5 GHz channels: %w", err)
 		}
+		f.Channels5GHz = radioChannels5GHz(snap.Radios, string(channels))
 	}
-	return f
+	return f, nil
 }

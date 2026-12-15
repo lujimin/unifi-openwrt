@@ -705,6 +705,11 @@ func syncACLs(ap *openwrt.Client, r translate.Result, blocked []string) {
 // cancelled only if the radios come back, the controller can still be
 // reached (a daemon on the AP) and the console stays healthy.
 func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client, base unifiapi.Health, informURL string, blocked []string) {
+	r, err := plan(ap, cfgPath)
+	if err != nil {
+		log.Printf("plan: %v", err)
+		return
+	}
 	syncUsers(ap, cfgPath, apply)
 	defer syncGuest(ap, cfgPath, apply)
 	defer syncSteering(ap, cfgPath, apply)
@@ -712,11 +717,6 @@ func syncAP(ap *openwrt.Client, cfgPath string, apply bool, api *unifiapi.Client
 	defer syncMesh(ap, cfgPath, apply)
 	if apply {
 		defer syncSNMP(ap, cfgPath)
-	}
-	r, err := plan(ap, cfgPath)
-	if err != nil {
-		log.Printf("plan: %v", err)
-		return
 	}
 	// IP settings that cut the AP off from the controller last time are
 	// not tried again: every later change (a new WLAN) would take the AP
@@ -888,7 +888,10 @@ func plan(ap *openwrt.Client, cfgPath string) (translate.Result, error) {
 	if err != nil {
 		return translate.Result{}, fmt.Errorf("reading the AP's uci: %w", err)
 	}
-	f := ap.Features()
+	f, err := ap.Features()
+	if err != nil {
+		return translate.Result{}, err
+	}
 	f.FTRelay = ftRelay != nil
 	f.NoFTPSK, f.NoFTSAE = ftLimits()
 	f.AutoChannel = acsPicks

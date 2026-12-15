@@ -294,8 +294,9 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
 	}
 
 	vlanNet, ids := vapVLANs(cfg)
+	mx5300 := f.BoardName == "linksys,mx5300"
 	var split map[string]string
-	if f.BoardName == "linksys,mx5300" {
+	if mx5300 {
 		var err error
 		split, err = split5GHz(cfg, cur, f, phyBand, vlanNet)
 		if err != nil {
@@ -329,7 +330,7 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
 		if ch := cfg[p+"channel"]; ch != "" {
 			want["channel"] = ch // "auto" or a number
 		}
-		ht := htmode(mode, cur[k+"htmode"])
+		ht := htmode(mode, cur[k+"htmode"], mx5300)
 		if ht == "" {
 			ht = cur[k+"htmode"]
 		}
@@ -341,7 +342,7 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
 			if len(channels) == 0 {
 				return Result{Err: fmt.Errorf("cannot determine available 5 GHz channels for %s", sec)}
 			}
-			if f.BoardName == "linksys,mx5300" {
+			if mx5300 {
 				if slices.Contains(channels, 149) {
 					want["channel"] = "149"
 					if _, exists := cur[k+"channels"]; exists {
@@ -349,6 +350,14 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
 					}
 					if strings.HasSuffix(ht, "160") {
 						ht = strings.TrimSuffix(ht, "160") + "80"
+					}
+				} else {
+					// Check both the requested channel and any cached ACS fallback.
+					for _, ch := range channels {
+						allowed = append(allowed, strconv.Itoa(ch))
+					}
+					if ch := want["channel"]; ch != "" && !slices.Contains(allowed, ch) {
+						want["channel"] = "auto"
 					}
 				}
 				break
@@ -709,7 +718,7 @@ func indices(cfg Cfg, top string) []string {
 // OpenWrt htmode. UniFi can use "ng" or "na" even on newer radios.
 // Keep the current VHT, HE or EHT mode at the requested width.
 // HT has no 80 or 160 MHz, so those widths are at least VHT.
-func htmode(mode, cur string) string {
+func htmode(mode, cur string, keepFamily bool) string {
 	if mode == "" {
 		return ""
 	}
@@ -718,6 +727,18 @@ func htmode(mode, cur string) string {
 		if strings.HasSuffix(mode, w) {
 			width = w
 			break
+		}
+	}
+	// The MX5300 VLAN split needs the two 5 GHz families to stay distinct.
+	if keepFamily {
+		switch family := strings.TrimRight(cur, "0123456789+-"); family {
+		case "HT":
+			if width == "80" || width == "160" {
+				return cur
+			}
+			return family + width
+		case "HE", "VHT", "EHT":
+			return family + width
 		}
 	}
 	switch {

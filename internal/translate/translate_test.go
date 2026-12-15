@@ -129,7 +129,7 @@ func TestHTMode(t *testing.T) {
 		{"11naht80", "HE80"}: "HE80", {"11naht40", "HE80"}: "HE40", {"11naht80", "EHT160"}: "EHT80",
 		{"11naht80", "HT40"}: "VHT80", {"11naht80", ""}: "VHT80",
 	} {
-		if got := htmode(in[0], in[1]); got != want {
+		if got := htmode(in[0], in[1], false); got != want {
 			t.Errorf("htmode(%v) = %s, want %s", in, got, want)
 		}
 	}
@@ -613,6 +613,37 @@ bridge.2.port.1.devname=ath1
 	}
 }
 
+func TestMX5300RadioFamilies(t *testing.T) {
+	u := ParseUCI(cur)
+	u["wireless.radio1.htmode"] = "VHT40"
+	u["wireless.radio2.htmode"] = "HE40"
+	f := Features{
+		BoardName:    "linksys,mx5300",
+		Phys:         map[string]string{"wifi1": "5g", "wifi2": "5g"},
+		Sections:     map[string]string{"wifi1": "radio1", "wifi2": "radio2"},
+		Channels5GHz: map[string][]int{"wifi1": {149, 153, 157, 161}, "wifi2": {36, 40, 44, 48}},
+	}
+	c := Cfg{
+		"radio.1.phyname": "wifi1", "radio.1.ieee_mode": "11axhe80",
+		"radio.2.phyname": "wifi2", "radio.2.ieee_mode": "11acvht80",
+	}
+	r := Plan(c, u, f)
+	if r.Err != nil {
+		t.Fatal(r.Err)
+	}
+	for _, op := range r.Ops {
+		if strings.HasSuffix(op.Key, ".htmode") {
+			u[op.Key] = op.Value
+		}
+	}
+	if u["wireless.radio1.htmode"] != "VHT80" || u["wireless.radio2.htmode"] != "HE80" {
+		t.Fatal("expected width changes without switching radio families")
+	}
+	if again := Plan(c, u, f); again.Err != nil {
+		t.Fatal(again.Err)
+	}
+}
+
 func TestWiFi5Width(t *testing.T) {
 	for _, tc := range []struct {
 		name, board, mode, want string
@@ -621,6 +652,7 @@ func TestWiFi5Width(t *testing.T) {
 		{"split", "linksys,mx5300", "11naht160", "VHT80", false},
 		{"explicit VHT", "linksys,mx5300", "11acvht160", "VHT80", false},
 		{"narrower", "linksys,mx5300", "11naht40", "VHT40", false},
+		{"other explicit HE", "linksys,other", "11axhe80", "HE80", true},
 		{"off", "", "11naht160", "VHT160", false},
 		{"single dual-band capable", "linksys,other", "11naht160", "VHT160", true},
 	} {
