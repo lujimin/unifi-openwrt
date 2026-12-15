@@ -584,7 +584,7 @@ bridge.2.port.1.devname=ath1
 			u["wireless.radio1"] = "wifi-device"
 			u["wireless.radio1.band"] = "5g"
 			u["wireless.radio1.htmode"] = mode
-			f := Features{WiFi5VLAN: "20", VLANBridge: "br-lan", UplinkPort: "wan",
+			f := Features{BoardName: "linksys,mx5300", VLANBridge: "br-lan", UplinkPort: "wan",
 				Phys:     map[string]string{"wifi0": "2g", "wifi1": "5g"},
 				Sections: map[string]string{"wifi1": "radio1"}}
 			r := Plan(c, u, f)
@@ -608,6 +608,48 @@ bridge.2.port.1.devname=ath1
 			f.Phys, f.Sections = nil, nil
 			if fallback := Plan(c, u, f); !reflect.DeepEqual(fallback.Ops, r.Ops) || fallback.Err != nil {
 				t.Fatal("missing radio metadata changed single-radio assignments")
+			}
+		})
+	}
+}
+
+func TestWiFi5Width(t *testing.T) {
+	for _, tc := range []struct {
+		name, board, mode, want string
+		single                  bool
+	}{
+		{"split", "linksys,mx5300", "11naht160", "VHT80", false},
+		{"explicit VHT", "linksys,mx5300", "11acvht160", "VHT80", false},
+		{"narrower", "linksys,mx5300", "11naht40", "VHT40", false},
+		{"off", "", "11naht160", "VHT160", false},
+		{"single dual-band capable", "linksys,other", "11naht160", "VHT160", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := ParseUCI(cur)
+			u["wireless.radio1.htmode"] = "VHT20"
+			c := Cfg{"radio.1.phyname": "wifi1", "radio.1.ieee_mode": tc.mode}
+			f := Features{BoardName: tc.board, Channels5GHz: map[string][]int{"wifi1": {36, 40, 44, 48, 52, 56, 60, 64, 149, 153, 157, 161}}, Phys: map[string]string{"wifi1": "5g"},
+				Sections: map[string]string{"wifi1": "radio1"}}
+			want := map[string]string{"wireless.radio1.htmode": tc.want}
+			if !tc.single {
+				u["wireless.radio2.htmode"] = "HE80"
+				c["radio.2.phyname"], c["radio.2.ieee_mode"] = "wifi2", "11naht160"
+				f.Phys["wifi2"], f.Sections["wifi2"] = "5g", "radio2"
+				f.Channels5GHz["wifi2"] = []int{36, 40, 44, 48, 52, 56, 60, 64}
+				want["wireless.radio2.htmode"] = "HE160"
+			}
+			r := Plan(c, u, f)
+			if r.Err != nil {
+				t.Fatal(r.Err)
+			}
+			got := map[string]string{}
+			for _, op := range r.Ops {
+				if strings.HasSuffix(op.Key, ".htmode") {
+					got[op.Key] = op.Value
+				}
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("widths: got %v, want %v", got, want)
 			}
 		})
 	}
@@ -641,7 +683,7 @@ bridge.2.devname=br0.10
 			c["bridge."+row.vlan+".port."+n+".devname"] = "ath" + n
 		}
 	}
-	f := Features{WiFi5VLAN: "20", UplinkPort: "wan", VLANBridge: "br-lan",
+	f := Features{BoardName: "linksys,mx5300", UplinkPort: "wan", VLANBridge: "br-lan",
 		Phys:     map[string]string{"wifi0": "2g", "wifi1": "5g", "wifi2": "5g"},
 		Sections: map[string]string{"wifi0": "radio0", "wifi1": "radio1", "wifi2": "radio2"}}
 	r := Plan(c, u, f)
@@ -674,7 +716,7 @@ bridge.2.devname=br0.10
 	if r := Plan(c, u, f); r.Err == nil || len(r.Ops) > 0 {
 		t.Fatal("expected rejection for ambiguous radios")
 	}
-	f.WiFi5VLAN = ""
+	f.BoardName = "linksys,other"
 	if r := Plan(c, u, f); r.Err != nil {
 		t.Fatal(r.Err)
 	}

@@ -62,7 +62,7 @@ func main() {
 	hostname := flag.String("hostname", "OpenWrt", "hostname reported to the controller")
 	wifiCaps := flag.Int("wifi-caps", 0, "UNIFI_WIFI_CAP bitmap to claim (131072 = WPA3); only what the AP can do")
 	uplinkName := flag.String("uplink-port", "", "port that is always the uplink (e.g. wan); empty = the port the gateway is behind")
-	flag.StringVar(&wifi5VLAN, "wifi5-vlan", "", "on dual 5 GHz, use VHT for this VLAN and HE for the rest")
+	flag.String("wifi5-vlan", "", "ignored (compatibility with older init scripts)")
 	flag.StringVar(&vlanBridge, "vlan-bridge", "", "existing VLAN-aware bridge for tagged WLANs (requires -uplink-port)")
 	flag.BoolVar(&force11k, "force-11k", false, "802.11k on for every WLAN, also when the controller leaves it off (its UI has no switch for it)")
 	flag.BoolVar(&meshUplink, "mesh-uplink", false, "join the site's mesh as a wireless uplink when no cable has link (AP-side watcher)")
@@ -895,7 +895,6 @@ func plan(ap *openwrt.Client, cfgPath string) (translate.Result, error) {
 	f.APAddr = apHost
 	f.UplinkPort = uplinkPort
 	f.VLANBridge = vlanBridge
-	f.WiFi5VLAN = wifi5VLAN
 	f.Force11k = force11k
 	r := translate.Plan(translate.ParseCfg(string(cfg)), translate.ParseUCI(string(out)), f)
 	return r, r.Err
@@ -987,7 +986,7 @@ func waitForAP(ap *openwrt.Client, x *device.Session) {
 var apHost string
 
 // uplinkPort: -uplink-port, also used by planVLAN for tagged VLAN bridges.
-var uplinkPort, vlanBridge, wifi5VLAN string
+var uplinkPort, vlanBridge string
 
 // force11k: -force-11k.
 var force11k bool

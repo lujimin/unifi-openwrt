@@ -23,7 +23,6 @@ func main() {
 	cfgPath := flag.String("cfg", "system_cfg.txt", "system_cfg from the controller (saved by the daemon in its state directory)")
 	bridge := flag.String("vlan-bridge", "", "existing VLAN-aware bridge for tagged WLANs")
 	port := flag.String("uplink-port", "", "tagged uplink port")
-	wifi5VLAN := flag.String("wifi5-vlan", "", "on dual 5 GHz, use VHT for this VLAN and HE for the rest")
 	flag.Parse()
 	cfg, err := os.ReadFile(*cfgPath)
 	if err != nil {
@@ -36,7 +35,6 @@ func main() {
 		log.Fatal(err)
 	}
 	f := cl.Features()
-	f.WiFi5VLAN = *wifi5VLAN
 	f.VLANBridge, f.UplinkPort = *bridge, *port
 	f.APAddr, _, _ = net.SplitHostPort(*addr)
 	fmt.Printf("AP hostapd features: %+v\n", f)

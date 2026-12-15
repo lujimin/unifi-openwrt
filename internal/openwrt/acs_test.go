@@ -4,6 +4,7 @@ package openwrt
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -105,5 +106,18 @@ func TestBlock5(t *testing.T) {
 		if got := block5(c.ch, c.width); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("block5(%d, %d) = %v, want %v", c.ch, c.width, got, c.want)
 		}
+	}
+}
+
+func TestRadioChannels5GHz(t *testing.T) {
+	radios := []Radio{{Phy: "phy0", Band: "ng"}, {Phy: "phy1", Band: "na"}, {Phy: "phy0", Band: "na"}}
+	out := strings.Replace(acsProbeOut, "radio1", "phy0", 1)
+	out += strings.ReplaceAll(strings.Replace(acsProbeOut, "radio1", "phy1", 1), "[149]", "[149] (disabled)")
+	want := map[string][]int{
+		"wifi1": {36, 40, 44, 48, 100, 153, 157, 161, 165},
+		"wifi2": {36, 40, 44, 48, 100, 149, 153, 157, 161, 165},
+	}
+	if got := radioChannels5GHz(radios, out); !reflect.DeepEqual(got, want) {
+		t.Fatalf("channels: %v", got)
 	}
 }

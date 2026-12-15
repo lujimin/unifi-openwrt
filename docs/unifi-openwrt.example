@@ -1,0 +1,49 @@
+# 2026-12-14 · unifi-openwrt 0.3.1_p1-r1 · UCI 配置脱敏副本
+# 原文件为 /etc/config/unifi-openwrt。原版 17 项显式配置，已注释掉新版忽略的分流选项。
+# 恢复前请替换两处示例地址，并确认网桥、上联口和 VLAN 与目标 AP 一致。
+# 当前启用了自动应用。新设备首次接入时可先设 apply 为 0，核对计划后再开启。
+
+config unifi 'main'
+	# 启动插件，默认 0
+	option enabled '1'
+	# 向控制器上报的 UniFi 型号，默认 U7PG2
+	option model 'U6IW'
+	# 控制器 inform 地址，使用 IP 字面量
+	option inform_url 'http://192.0.2.1:8080/inform'
+	# 额外允许发起 SSH 纳管的来源，默认空。此处与控制器同址
+	option console '192.0.2.1'
+	# 纳管前上报的名称，未设置时读取系统主机名
+	# option hostname 'OpenWrt'
+	# 纳管用 SSH 响应端口，独立于系统 SSH
+	option ssh_port '2222'
+	# 1 自动应用控制器配置，0 仅记录计划
+	option apply '1'
+	# 上报间隔，单位秒。0 跟随控制器
+	option inform_every '0'
+	# 声明所模拟型号的完整能力，默认 1
+	option profile_caps '0'
+
+	# 有线上联断开后尝试无线 Mesh 上联
+	option mesh_uplink '0'
+	# 固定上联端口，默认自动选择
+	option uplink_port 'wan'
+	# 使用已有的 VLAN 感知网桥，默认模式为 default
+	option vlan_mode 'bridge-filtering'
+	# 开启 bridge-filtering 时使用的网桥
+	option vlan_bridge 'br-lan'
+	# 旧版本使用此设置。新版按 MX5300 硬件型号自动分配 VLAN 20。
+	# option wifi5_vlan '20'
+
+	# 强制启用 802.11k 邻居报告，默认 0
+	option force_11k '1'
+	# UniFi AP 间的 FT 中继，默认 1。关闭后仍可使用 OpenWrt 本地 FT-PSK
+	option ft_relay '0'
+	# 逐帧记录 FT 中继和漫游通告，未设置时默认 0
+	# option ft_verbose '0'
+
+	# 定位时蜂鸣，需要扬声器
+	option locate_beep '1'
+	# LED 能力位，0 跟随型号，2 表示颜色，16384 表示亮度
+	option hw_caps '0'
+	# 空闲灯效，未设置时默认蓝色，兼容设备可选 rainbow
+	# option led_idle ''

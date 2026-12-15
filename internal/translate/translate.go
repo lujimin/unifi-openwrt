@@ -120,11 +120,12 @@ func Handled(section string) bool { return handled[section] }
 
 // Features is what the AP's software supports (see openwrt.Client.Features).
 type Features struct {
-	APAddr     string // address the daemon reaches the AP on (static IPs must keep it)
-	UplinkPort string // explicit uplink port (-uplink-port) for tagged VLAN bridges; empty = first br-lan port
-	VLANBridge string // existing VLAN-aware bridge; empty = separate bridges
-	WiFi5VLAN  string // on dual 5 GHz, reserve the VHT radio for this VLAN
-	K, V, R    bool
+	APAddr       string           // address the daemon reaches the AP on (static IPs must keep it)
+	UplinkPort   string           // explicit uplink port (-uplink-port) for tagged VLAN bridges; empty = first br-lan port
+	VLANBridge   string           // existing VLAN-aware bridge; empty = separate bridges
+	BoardName    string           // physical OpenWrt board_name, independent of the UniFi model
+	Channels5GHz map[string][]int // available 5 GHz channels by reported radio
+	K, V, R      bool
 	// Force11k: 802.11k on for every WLAN, whatever the controller sends
 	// (-force-11k). The controller's WLAN field rrm_enabled has no switch
 	// in its UI, so system_cfg says 11k.status=disabled unless it was set
@@ -159,12 +160,41 @@ type Features struct {
 	NoFTPSK, NoFTSAE map[string]bool
 }
 
+func (f Features) IsLinksys() bool {
+	return strings.HasPrefix(f.BoardName, "linksys,")
+}
+
+// linksysChannels keeps only complete blocks at the requested width.
+// Channels 36-64 form one 160 MHz block, 149-161 only an 80 MHz block.
+func linksysChannels(available []int, ht string) []string {
+	n := 1
+	switch {
+	case strings.HasSuffix(ht, "160"):
+		n = 8
+	case strings.HasSuffix(ht, "80"):
+		n = 4
+	case strings.Contains(ht, "40"):
+		n = 2
+	}
+	var allowed []string
+	for _, band := range [][]int{{36, 40, 44, 48, 52, 56, 60, 64}, {149, 153, 157, 161}} {
+		for len(band) >= n {
+			block := band[:n]
+			band = band[n:]
+			if slices.ContainsFunc(block, func(ch int) bool { return !slices.Contains(available, ch) }) {
+				continue
+			}
+			for _, ch := range block {
+				allowed = append(allowed, strconv.Itoa(ch))
+			}
+		}
+	}
+	return allowed
+}
+
 // split5GHz picks one controller entry per (SSID, target radio). Prefer
 // the copy already on the target so its per-VAP settings take precedence.
 func split5GHz(cfg Cfg, cur UCI, f Features, bands, vlans map[string]string) (map[string]string, error) {
-	if !validVID(f.WiFi5VLAN) {
-		return nil, fmt.Errorf("invalid wifi5_vlan %q", f.WiFi5VLAN)
-	}
 	// A single 5 GHz radio carries every WLAN. Count the AP's radios
 	// when available: the controller may only configure one of a pair.
 	phys := f.Phys
@@ -194,11 +224,11 @@ func split5GHz(cfg Cfg, cur UCI, f Features, bands, vlans map[string]string) (ma
 		case strings.HasPrefix(mode, "HE") && he == "":
 			he = sec
 		default:
-			return nil, fmt.Errorf("wifi5_vlan: unexpected 5 GHz radio %q with mode %q", sec, mode)
+			return nil, fmt.Errorf("MX5300: unexpected 5 GHz radio %q with mode %q", sec, mode)
 		}
 	}
 	if vht == "" || he == "" {
-		return nil, fmt.Errorf("wifi5_vlan needs one VHT and one HE radio on 5 GHz")
+		return nil, fmt.Errorf("MX5300 needs one VHT and one HE radio on 5 GHz")
 	}
 
 	type wlan struct{ ssid, radio string }
@@ -212,7 +242,7 @@ func split5GHz(cfg Cfg, cur UCI, f Features, bands, vlans map[string]string) (ma
 		}
 		sec := he
 		id := vlans[cfg[w+"devname"]]
-		if id == f.WiFi5VLAN {
+		if id == "20" {
 			sec = vht
 		}
 		ssid := cfg[w+"ssid"]
@@ -222,7 +252,7 @@ func split5GHz(cfg Cfg, cur UCI, f Features, bands, vlans map[string]string) (ma
 		key := wlan{ssid, sec}
 		if prev := chosen[key]; prev != "" {
 			if vlans[cfg["wireless."+prev+".devname"]] != id {
-				return nil, fmt.Errorf("wifi5_vlan: conflicting VLANs for wireless.%s and wireless.%s", prev, n)
+				return nil, fmt.Errorf("MX5300: conflicting VLANs for wireless.%s and wireless.%s", prev, n)
 			}
 			if f.Sections[phy] != sec {
 				continue
@@ -243,7 +273,8 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
 	phyBand := map[string]string{}
 
 	// --- radios ---
-	for _, n := range indices(cfg, "radio") {
+	radioIDs := indices(cfg, "radio")
+	for _, n := range radioIDs {
 		p := "radio." + n + "."
 		phy := cfg[p+"phyname"]
 		mode := cfg[p+"ieee_mode"]
@@ -260,6 +291,26 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
 			band = b
 		}
 		phyBand[phy] = band
+	}
+
+	vlanNet, ids := vapVLANs(cfg)
+	var split map[string]string
+	if f.BoardName == "linksys,mx5300" {
+		var err error
+		split, err = split5GHz(cfg, cur, f, phyBand, vlanNet)
+		if err != nil {
+			return Result{Err: err}
+		}
+	}
+
+	for _, n := range radioIDs {
+		p := "radio." + n + "."
+		phy := cfg[p+"phyname"]
+		band, known := phyBand[phy]
+		if !known {
+			continue
+		}
+		mode := cfg[p+"ieee_mode"]
 		sec, ok := radios[band]
 		if s := f.Sections[phy]; s != "" {
 			sec, ok = s, true
@@ -278,28 +329,57 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
 		if ch := cfg[p+"channel"]; ch != "" {
 			want["channel"] = ch // "auto" or a number
 		}
-		if ht := htmode(mode, cur[k+"htmode"]); ht != "" {
-			want["htmode"] = ht
+		ht := htmode(mode, cur[k+"htmode"])
+		if ht == "" {
+			ht = cur[k+"htmode"]
 		}
-		// Automatic channel on 2.4 GHz: 1, 6 or 11, as a UniFi AP chooses. hostapd
-		// left alone also takes 12 and 13 where the country allows them.
 		const auto24 = "1 6 11"
-		if band == "2g" && want["channel"] == "auto" {
+		var allowed []string
+		switch {
+		case f.IsLinksys() && band == "5g" && f.Channels5GHz != nil:
+			channels := f.Channels5GHz[phy]
+			if len(channels) == 0 {
+				return Result{Err: fmt.Errorf("cannot determine available 5 GHz channels for %s", sec)}
+			}
+			if f.BoardName == "linksys,mx5300" {
+				if slices.Contains(channels, 149) {
+					want["channel"] = "149"
+					if _, exists := cur[k+"channels"]; exists {
+						r.Ops = append(r.Ops, Op{Del: true, Key: k + "channels", Old: cur[k+"channels"]})
+					}
+					if strings.HasSuffix(ht, "160") {
+						ht = strings.TrimSuffix(ht, "160") + "80"
+					}
+				}
+				break
+			}
+			allowed = linksysChannels(channels, ht)
+			if len(allowed) == 0 {
+				return Result{Err: fmt.Errorf("no allowed 5 GHz block for %s at %s", sec, ht)}
+			}
+			if !slices.Contains(allowed, want["channel"]) {
+				want["channel"] = "auto"
+			}
+			if !listEq(cur[k+"channels"], allowed) {
+				r.Ops = append(r.Ops, Op{Key: k + "channels", List: allowed, Old: cur[k+"channels"]})
+			}
+		case band == "2g" && want["channel"] == "auto":
 			want["channels"] = auto24
-		} else if cur[k+"channels"] == auto24 && want["channel"] != "" {
+		case cur[k+"channels"] == auto24 && want["channel"] != "":
 			r.Ops = append(r.Ops, Op{Del: true, Key: k + "channels", Old: auto24})
 		}
+		if ht != "" {
+			want["htmode"] = ht
+		}
 		if a, has := f.AutoChannel[sec]; has && a.Channel > 0 && want["channel"] == "auto" {
-			ht := want["htmode"]
-			if ht == "" {
-				ht = cur[k+"htmode"]
-			}
-			if ht == a.HTMode {
+			if ht == a.HTMode && (allowed == nil || slices.Contains(allowed, strconv.Itoa(a.Channel))) {
 				want["channel"] = strconv.Itoa(a.Channel)
 				r.Notes = append(r.Notes, fmt.Sprintf("radio %s: automatic channel asked for, but hostapd's channel selection failed on this radio: channel %d, chosen by the daemon", sec, a.Channel))
 			}
 		}
-		if cc, raw := countryCode(cfg[p+"countrycode"], cfg["radio.countrycode"]); cc != "" {
+		if f.IsLinksys() {
+			want["country"] = "US"
+		} else if cc, raw := countryCode(cfg[p+"countrycode"], cfg["radio.countrycode"]); cc != "" {
 			want["country"] = cc
 		} else if raw != "" {
 			r.Notes = append(r.Notes, fmt.Sprintf("radio %s: unknown country code %q from the controller: country left as it is", sec, raw))
@@ -334,15 +414,6 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
 	// --- WLANs: aaa.N (security) + wireless.N (vap) per radio ---
 	type iface struct{ ssid, device string }
 	wanted := map[iface]bool{}
-	vlanNet, ids := vapVLANs(cfg)
-	var split map[string]string
-	if f.WiFi5VLAN != "" {
-		var err error
-		split, err = split5GHz(cfg, cur, f, phyBand, vlanNet)
-		if err != nil {
-			return Result{Err: err}
-		}
-	}
 	if f.VLANBridge == "" {
 		for vap, id := range vlanNet {
 			vlanNet[vap] = "uow" + id

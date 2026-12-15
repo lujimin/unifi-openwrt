@@ -181,6 +181,7 @@ type Snapshot struct {
 	// RearUplink: the port number the model gives its rear uplink jack
 	// (models.Model.RearUplinkPort); 0 = the uplink is port 1.
 	RearUplink int
+	BoardName  string // physical hardware identifier from ubus system board
 }
 
 // FDBEntry is one row of the br-lan forwarding database
@@ -278,13 +279,15 @@ func Parse(out []byte, now time.Time) (*Snapshot, error) {
 	s := &Snapshot{Time: now, ARP: map[string]string{}}
 
 	var board struct {
-		Hostname string                       `json:"hostname"`
-		Model    string                       `json:"model"`
-		Release  struct{ Description string } `json:"release"`
+		Hostname  string                       `json:"hostname"`
+		Model     string                       `json:"model"`
+		BoardName string                       `json:"board_name"`
+		Release   struct{ Description string } `json:"release"`
 	}
 	if err := json.Unmarshal(secs.get("board"), &board); err != nil {
 		return nil, fmt.Errorf("board: %w", err)
 	}
+	s.BoardName = board.BoardName
 	s.Model, s.Hostname, s.Release = board.Model, board.Hostname, board.Release.Description
 
 	var info struct {
@@ -366,7 +369,8 @@ func Parse(out []byte, now time.Time) (*Snapshot, error) {
 	// it one radio, and the controller's WLANs on the other bands were
 	// dropped as "radio not on this AP".
 	devs := parseWirelessStatus(secs.get("wstatus"))
-	devs = ifacesByPhy(devs, parseDevPhy(secs.get("devphy")), s.Radios)
+	devPhy := parseDevPhy(secs.get("devphy"))
+	devs = ifacesByPhy(devs, devPhy, s.Radios)
 	var radios []Radio
 	idx := map[string]int{}
 	for _, r := range s.Radios {
@@ -385,6 +389,12 @@ func Parse(out []byte, now time.Time) (*Snapshot, error) {
 		sortVAPs(radios[i].VAPs)
 	}
 	s.Radios = withDevices(radios, devs)
+	for i := range s.Radios {
+		r := &s.Radios[i]
+		if r.Phy == "" {
+			r.Phy = devPhy[r.Section]
+		}
+	}
 	if off := offDevices(secs.get("wstatus")); len(s.Radios) < len(devs)+len(off) {
 		s.OffRadios = off // (fewer radios than wifi-devices: none of them is seen through a leftover interface)
 	}

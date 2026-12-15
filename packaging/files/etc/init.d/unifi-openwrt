@@ -24,8 +24,7 @@ start_service() {
 	config_get hw_caps main hw_caps 0
 	config_get inform_every main inform_every 0
 	config_get led_idle main led_idle ''
-	local uplink_port vlan_mode vlan_bridge wifi5_vlan
-	config_get wifi5_vlan main wifi5_vlan ''
+	local uplink_port vlan_mode vlan_bridge
 	config_get vlan_mode main vlan_mode default
 	config_get vlan_bridge main vlan_bridge br-lan
 	case "$vlan_mode" in
@@ -55,7 +54,6 @@ start_service() {
 	[ -n "$led_idle" ] && procd_append_param command -led-idle "$led_idle"
 	[ -n "$console" ] && procd_append_param command -console "$console"
 	[ -n "$uplink_port" ] && procd_append_param command -uplink-port "$uplink_port"
-	[ -n "$wifi5_vlan" ] && procd_append_param command -wifi5-vlan "$wifi5_vlan"
 	[ -n "$vlan_bridge" ] && procd_append_param command -vlan-bridge "$vlan_bridge"
 	[ "$force_11k" = 1 ] && procd_append_param command -force-11k
 	[ "$ft_relay" = 0 ] && procd_append_param command -ft-relay=false

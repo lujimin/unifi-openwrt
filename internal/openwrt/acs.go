@@ -3,6 +3,7 @@
 package openwrt
 
 import (
+	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
@@ -66,9 +67,32 @@ func (cl *Client) ACSFailures() ([]ACSFailure, error) {
 	return parseACSProbe(string(out)), nil
 }
 
-var iwChannel = regexp.MustCompile(`^\s*\* (\d+) MHz \[(\d+)\]`)
+// Include DFS channels for hostapd, which performs the radar check.
+const channelProbe5GHz = `for p in /sys/class/ieee80211/*; do
+  [ -d "$p" ] || continue
+  echo "UOW-ACS ${p##*/} 5g"
+  iw phy "${p##*/}" channels 2>/dev/null
+done`
+
+func radioChannels5GHz(radios []Radio, out string) map[string][]int {
+	channels := map[string][]int{}
+	for _, phy := range parseChannelProbe(out, true) {
+		for i, r := range radios {
+			if r.Phy == phy.Section && r.Band == "na" {
+				channels[fmt.Sprintf("wifi%d", i)] = phy.Channels
+			}
+		}
+	}
+	return channels
+}
+
+var iwChannel = regexp.MustCompile(`^\s*\* (\d+)(?:\.0+)? MHz \[(\d+)\]`)
 
 func parseACSProbe(out string) []ACSFailure {
+	return parseChannelProbe(out, false)
+}
+
+func parseChannelProbe(out string, allowDFS bool) []ACSFailure {
 	var res []ACSFailure
 	type ch struct {
 		n  int
@@ -119,7 +143,7 @@ func parseACSProbe(out string) []ACSFailure {
 			chans = append(chans, ch{n, band == res[len(res)-1].Band && !strings.Contains(line, "disabled")})
 			continue
 		}
-		if len(chans) > 0 && (strings.Contains(line, "Radar detection") || strings.Contains(line, "No IR")) {
+		if len(chans) > 0 && (strings.Contains(line, "No IR") || !allowDFS && strings.Contains(line, "Radar detection")) {
 			chans[len(chans)-1].ok = false
 		}
 	}

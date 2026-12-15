@@ -42,6 +42,11 @@ So this repo does two things:
 are answered and ignored; Ubiquiti firmware would brick a non-Ubiquiti
 device.
 
+**Linksys users:** This fork overrides the controller country with US on
+Linksys devices. Check the [radio settings](docs/internals.md#linksys-radio-settings)
+before enabling apply. Channel restrictions alone do not enforce local
+power limits.
+
 ## Setup: Point it at your AP, pick a model, click Adopt
 
 1. **Install the package** (OpenWrt 25.12+): Build it with `tools/build.sh`

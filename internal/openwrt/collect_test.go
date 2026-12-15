@@ -18,7 +18,7 @@ func TestParseOnHub(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Model != "TP-Link OnHub" || s.IP != "192.168.1.2" || s.Gateway != "192.168.1.1" || s.MAC == "" {
+	if s.BoardName != "tplink,onhub" || s.Model != "TP-Link OnHub" || s.IP != "192.168.1.2" || s.Gateway != "192.168.1.1" || s.MAC == "" {
 		t.Fatalf("identity: %+v", s)
 	}
 	if len(s.Radios) != 2 || s.Radios[0].Band != "ng" || s.Radios[1].Band != "na" {

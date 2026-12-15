@@ -815,17 +815,29 @@ port list.
 - The WLAN's wifi-ifaces get `network uow<vid>`.
 - `uow*` sections are deleted again when the VLAN goes away.
 
-### Split 5 GHz WLANs by VLAN
+### Linksys radio settings
 
-Set `option wifi5_vlan '20'` (`-wifi5-vlan 20` in uow or owplan) to put
-only VLAN 20 on the 5 GHz VHT radio. Other 5 GHz WLANs, including untagged
-ones, use the HE radio. The 2.4 GHz assignments follow the controller.
-The default is empty and keeps the controller's assignments on both bands.
+The physical OpenWrt `board_name` selects these settings independently of
+the model reported to UniFi. This fork forces the US regulatory domain on
+all managed radios of `linksys,*` boards, even when the controller sends
+another country. Use this build only where the US domain is appropriate.
+Restricting channels does not enforce local power limits.
 
-On an AP with a single 5 GHz radio, all 5 GHz WLANs use that radio even
-when `wifi5_vlan` is set. With two 5 GHz radios the split needs one VHT
-and one HE radio in the current UCI configuration. Check the plan with `apply '0'` first. Applying the split
-can reload Wi-Fi and disables old copies on the other radio.
+On the MX5300, the high-band radio uses fixed channel 149 with no
+channel list. A 160 MHz request on that radio becomes 80 MHz. The low-band
+radio follows the controller's channel and width.
+
+On other Linksys boards, keep the requested 5 GHz width. Intersect the
+radio's available channels with 36–64 and 149–161, keeping only complete
+blocks at that width. At 160 MHz only 36–64 fits. Keep a fixed channel in
+the resulting list, otherwise use automatic selection within it. Hostapd
+handles DFS. The daemon's fallback still excludes DFS and ignores cached
+channels outside the list. Reject the plan if no usable block fits.
+
+Only `linksys,mx5300` splits 5 GHz WLANs by VLAN. VLAN 20 uses the VHT
+radio and other WLANs use the HE radio. A single 5 GHz radio carries all
+WLANs. The split leaves 2.4 GHz assignments unchanged. The old `wifi5_vlan`
+setting is ignored. Applying radio changes can restart Wi-Fi.
 
 ### Bridge VLAN filtering
 
