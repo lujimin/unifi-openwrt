@@ -42,6 +42,33 @@ func TestWiFi6EProbe(t *testing.T) {
 	}
 }
 
+func TestMX5300RadioFamilies(t *testing.T) {
+	out := `=== board
+{"board_name":"linksys,mx5300"}
+=== iface phy1-ap0 phy1
+{"frequency":5180,"hwmodes":["ac","ax"]}
+=== assoc phy1-ap0
+{"results":[]}
+=== iface phy0-ap0 phy0
+{"frequency":5745,"hwmodes":["ac"]}
+=== assoc phy0-ap0
+{"results":[]}
+=== wstatus
+{"left":{"config":{"band":"5g"},"interfaces":[{"ifname":"phy1-ap0"}]},
+ "right":{"config":{"band":"5g"},"interfaces":[{"ifname":"phy0-ap0"}]}}
+`
+	s, err := Parse([]byte(out), time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.BoardName != "linksys,mx5300" {
+		t.Fatalf("board_name = %q", s.BoardName)
+	}
+	if got := s.radioFamilies(); !reflect.DeepEqual(got, map[string]string{"left": "HE", "right": "VHT"}) {
+		t.Fatalf("radio families = %v", got)
+	}
+}
+
 // network.wireless status gives every radio its band and wifi-device: a
 // 5 GHz interface waiting on DFS (frequency 0) stays 5 GHz, and a radio with
 // no interface up is still reported.
@@ -275,5 +302,72 @@ radio1 phy1
 	}
 	if len(s.Radios) != 3 {
 		t.Errorf("two wifi-devices on phy1: %d radios, want 3", len(s.Radios))
+	}
+}
+
+func TestMX5300Channels(t *testing.T) {
+	check := mx5300ChannelCheck(`UOW-ACS low 5g
+* 5180.0 MHz [36]
+* 5200 MHz [40]
+* 5220 MHz [44]
+* 5240 MHz [48]
+* 5260 MHz [52]
+  Radar detection
+* 5280 MHz [56]
+* 5300 MHz [60]
+* 5320 MHz [64]
+* 5500 MHz [100] (disabled)
+* 5520 MHz [104]
+  Radar detection
+  DFS state: unavailable (for 3 sec)
+UOW-ACS high 5g
+* 5745 MHz [149]
+* 5765 MHz [153]
+* 5785 MHz [157]
+* 5805 MHz [161]
+* 5825 MHz [165]
+* 5845 MHz [169]
+  No IR
+`)
+	for _, tc := range []struct {
+		sec, mode    string
+		ch           int
+		cached, want bool
+	}{
+		{"low", "HE80", 36, true, true},
+		{"low", "HE160", 48, false, true},
+		{"low", "HE160", 48, true, false},
+		{"low", "HE20", 100, false, false},
+		{"low", "HE20", 104, false, false},
+		{"missing", "HE80", 36, false, true},
+		{"missing", "HE80", 36, true, false},
+		{"low", "HE80", 149, false, false},
+		{"high", "VHT80", 161, true, true},
+		{"high", "VHT80", 165, false, false},
+		{"high", "VHT20", 169, false, false},
+		{"high", "VHT80", 36, true, false},
+	} {
+		if got := check(tc.sec, tc.mode, tc.ch, tc.cached); got != tc.want {
+			t.Errorf("%+v: got %v", tc, got)
+		}
+	}
+}
+
+func TestMX5300IdleRadio(t *testing.T) {
+	for _, board := range []string{"linksys,mx5300", "linksys,whw01"} {
+		out := `=== board
+{"board_name":"` + board + `"}
+=== wstatus
+{"radio0":{"config":{"band":"5g"},"interfaces":[]}}
+=== devphy
+radio0 phy2
+`
+		s, err := Parse([]byte(out), time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(s.Radios) != 1 || (s.Radios[0].Phy == "phy2") != (board == "linksys,mx5300") {
+			t.Fatalf("%s: unexpected idle radio mapping", board)
+		}
 	}
 }

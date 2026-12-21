@@ -69,6 +69,10 @@ func (cl *Client) ACSFailures() ([]ACSFailure, error) {
 var iwChannel = regexp.MustCompile(`^\s*\* (\d+) MHz \[(\d+)\]`)
 
 func parseACSProbe(out string) []ACSFailure {
+	return parseChannelProbe(out, false)
+}
+
+func parseChannelProbe(out string, allowDFS bool) []ACSFailure {
 	var res []ACSFailure
 	type ch struct {
 		n  int
@@ -119,7 +123,7 @@ func parseACSProbe(out string) []ACSFailure {
 			chans = append(chans, ch{n, band == res[len(res)-1].Band && !strings.Contains(line, "disabled")})
 			continue
 		}
-		if len(chans) > 0 && (strings.Contains(line, "Radar detection") || strings.Contains(line, "No IR")) {
+		if len(chans) > 0 && ((!allowDFS && strings.Contains(line, "Radar detection")) || strings.Contains(line, "No IR")) {
 			chans[len(chans)-1].ok = false
 		}
 	}

@@ -588,6 +588,11 @@ func (cl *Client) Features() translate.Features {
 			f.APVLAN[fmt.Sprintf("wifi%d", i)] = radio.Phy != "" && has["ap-vlan:"+radio.Phy]
 		}
 		f.Phys, f.Sections, f.TxPower = snap.RadioNames(), snap.RadioSections(), snap.RadioTxPower()
+		f.BoardName = snap.BoardName
+		if f.BoardName == translate.MX5300Board {
+			f.RadioFamily = snap.radioFamilies()
+			f.Valid5GHz = cl.mx5300Channels(snap.Radios)
+		}
 	}
 	return f
 }

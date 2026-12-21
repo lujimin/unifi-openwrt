@@ -119,6 +119,10 @@ func Handled(section string) bool { return handled[section] }
 
 // Features is what the AP's software supports (see openwrt.Client.Features).
 type Features struct {
+	BoardName   string            // physical OpenWrt board_name, independent of the UniFi model
+	RadioFamily map[string]string // wifi-device -> HE or VHT from iwinfo
+	Valid5GHz   func(section, mode string, channel int, cached bool) bool
+
 	APAddr       string         // address the daemon reaches the AP on (static IPs must keep it)
 	UplinkPort   string         // explicit uplink port (-uplink-port) for tagged VLAN bridges; empty = first br-lan port
 	SwitchUplink string         // trusted uplink port (-uplink-port or gateway FDB) for switch-port / bridge-vlan management
@@ -216,6 +220,10 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
 		if ht := htmode(mode, cur[k+"htmode"]); ht != "" {
 			want["htmode"] = ht
 		}
+		a := f.AutoChannel[sec]
+		if f.BoardName == MX5300Board {
+			a = f.mx5300Radio(sec, band, cur[k+"htmode"], want, &r)
+		}
 		// Automatic channel on 2.4 GHz: 1, 6 or 11, as a UniFi AP chooses. hostapd
 		// left alone also takes 12 and 13 where the country allows them.
 		const auto24 = "1 6 11"
@@ -224,7 +232,7 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
 		} else if cur[k+"channels"] == auto24 && want["channel"] != "" {
 			r.Ops = append(r.Ops, Op{Del: true, Key: k + "channels", Old: auto24})
 		}
-		if a, has := f.AutoChannel[sec]; has && a.Channel > 0 && want["channel"] == "auto" {
+		if a.Channel > 0 && want["channel"] == "auto" {
 			ht := want["htmode"]
 			if ht == "" {
 				ht = cur[k+"htmode"]
@@ -234,7 +242,9 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
 				r.Notes = append(r.Notes, fmt.Sprintf("radio %s: automatic channel asked for, but hostapd's channel selection failed on this radio: channel %d, chosen by the daemon", sec, a.Channel))
 			}
 		}
-		if cc, raw := countryCode(cfg[p+"countrycode"], cfg["radio.countrycode"]); cc != "" {
+		if strings.HasPrefix(f.BoardName, "linksys,") {
+			want["country"] = "US"
+		} else if cc, raw := countryCode(cfg[p+"countrycode"], cfg["radio.countrycode"]); cc != "" {
 			want["country"] = cc
 		} else if raw != "" {
 			r.Notes = append(r.Notes, fmt.Sprintf("radio %s: unknown country code %q from the controller: country left as it is", sec, raw))
@@ -272,19 +282,26 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
 	reused := map[string]bool{}
 	keepPrivate := map[string]bool{}
 	vlanNet, _ := vlanNetworks(cfg, f) // VAP devname -> network of its VLAN (vlan.go)
+	var targets map[string]string
+	if f.BoardName == MX5300Board {
+		targets = mx5300Targets(cfg, cur, f, phyBand, vlanNet, &r)
+	}
 	radioRates := map[string][]wlanRate{}
 	for _, n := range indices(cfg, "wireless") {
 		w, a := "wireless."+n+".", "aaa."+n+"."
-		if cfg[w+"usage"] == "uplink" || cfg[w+"vwire"] == "enabled" || cfg[w+"vport"] == "enabled" {
+		if meshVAP(cfg, w) {
 			r.Notes = append(r.Notes, fmt.Sprintf("wireless.%s: mesh/uplink vap, not translated (serving mesh children is not supported; the wireless uplink is the mesh_uplink watcher)", n))
 			continue
+		}
+		band, known := phyBand[cfg[w+"parent"]]
+		if targets != nil && band == "5g" && targets[n] == "" {
+			continue // another copy of this WLAN was selected
 		}
 		if cfg[w+"element_adopt"] == "enabled" {
 			// UniFi's hidden adoption SSID (new UniFi devices join it to be
 			// adopted over Wi-Fi). Translated like any WLAN; it is hidden.
 			r.Notes = append(r.Notes, fmt.Sprintf("wireless.%s: element-adopt hidden SSID %q", n, cfg[w+"ssid"]))
 		}
-		band, known := phyBand[cfg[w+"parent"]]
 		sec, ok := radios[band]
 		if s := f.Sections[cfg[w+"parent"]]; s != "" {
 			sec, ok = s, true
@@ -293,10 +310,10 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
 			r.Notes = append(r.Notes, fmt.Sprintf("wireless.%s (%q on %s): radio not on this AP, ignored", n, cfg[w+"ssid"], cfg[w+"parent"]))
 			continue
 		}
-		ssid := cfg[w+"ssid"]
-		if ssid == "" {
-			ssid = cfg[a+"ssid"]
+		if target := targets[n]; target != "" {
+			sec = target
 		}
+		ssid := wlanSSID(cfg, n)
 		wanted[iface{ssid, sec}] = true
 		ifs := findIface(cur, sec, ssid)
 		enc, note := encryption(cfg, a)
@@ -543,6 +560,17 @@ func apRadios(cur UCI) map[string]string {
 		}
 	}
 	return out
+}
+
+func meshVAP(cfg Cfg, w string) bool {
+	return cfg[w+"usage"] == "uplink" || cfg[w+"vwire"] == "enabled" || cfg[w+"vport"] == "enabled"
+}
+
+func wlanSSID(cfg Cfg, n string) string {
+	if ssid := cfg["wireless."+n+".ssid"]; ssid != "" {
+		return ssid
+	}
+	return cfg["aaa."+n+".ssid"]
 }
 
 func findIface(cur UCI, device, ssid string) string {

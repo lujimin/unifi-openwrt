@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/antoniocosta/unifi-openwrt/internal/translate"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
@@ -197,6 +198,8 @@ echo "=== lan"; (ip -4 addr show br-lan.1 2>/dev/null; ip -4 addr show br-lan); 
 
 // Snapshot is one reading of the AP.
 type Snapshot struct {
+	BoardName string // physical board_name from ubus system board
+
 	Time     time.Time
 	Model    string
 	Hostname string
@@ -337,14 +340,16 @@ func Parse(out []byte, now time.Time) (*Snapshot, error) {
 	s.WiFi6E = string(bytes.TrimSpace(secs.get("wifi6e"))) == "1"
 
 	var board struct {
-		Hostname string                       `json:"hostname"`
-		Model    string                       `json:"model"`
-		Release  struct{ Description string } `json:"release"`
+		Hostname  string                       `json:"hostname"`
+		Model     string                       `json:"model"`
+		BoardName string                       `json:"board_name"`
+		Release   struct{ Description string } `json:"release"`
 	}
 	if err := json.Unmarshal(secs.get("board"), &board); err != nil {
 		return nil, fmt.Errorf("board: %w", err)
 	}
 	s.Model, s.Hostname, s.Release = board.Model, board.Hostname, board.Release.Description
+	s.BoardName = board.BoardName
 
 	var info struct {
 		Uptime int64    `json:"uptime"`

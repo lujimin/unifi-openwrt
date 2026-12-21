@@ -297,6 +297,34 @@ macacl.1.acl.status=enabled
 	}
 }
 
+func TestLinksysCountry(t *testing.T) {
+	for _, tc := range []struct{ board, per, global, current, want string }{
+		{"linksys,whw01", "156", "392", "CN", "US"},
+		{"linksys,mx4300", "", "156", "", "US"},
+		{"linksys,whw01", "", "", "", "US"},
+		{"linksys,whw01", "156", "", "US", "US"},
+		{"other,mx5300", "156", "392", "", "CN"},
+		{"linksys-other,example", "", "392", "", "JP"},
+		{"", "", "", "CN", "CN"},
+	} {
+		c := Cfg{"radio.1.phyname": "wifi0", "radio.1.countrycode": tc.per, "radio.countrycode": tc.global}
+		u := UCI{"wireless.r": "wifi-device", "wireless.r.band": "2g", "wireless.r.country": tc.current}
+		r := Plan(c, u, Features{BoardName: tc.board})
+		got := tc.current
+		for _, op := range r.Ops {
+			if op.Key == "wireless.r.country" {
+				if op.Value == got {
+					t.Errorf("%q: redundant country change", tc.board)
+				}
+				got = op.Value
+			}
+		}
+		if got != tc.want {
+			t.Errorf("%q: country %q, want %q", tc.board, got, tc.want)
+		}
+	}
+}
+
 func TestCountryCode(t *testing.T) {
 	for _, c := range []struct{ per, global, cc string }{
 		{"840", "", "US"}, {"", "528", "NL"}, {"724", "840", "ES"}, {"392", "", "JP"},

@@ -575,6 +575,32 @@ The radios are named `wifiN` in band order (2.4, 5, 6 GHz) and, within a
 band, by `wifi-device` section, so the names do not move when an idle radio
 comes up.
 
+On boards whose OpenWrt `board_name` starts with `linksys,`, this fork
+sets `country=US` on every managed radio, even if the controller sends
+a different country or omits it. Applying a country change reloads Wi-Fi.
+Use this build only where the US regulatory settings are appropriate.
+
+On the Linksys MX5300 (`board_name=linksys,mx5300`), this fork assigns
+5 GHz WLANs on VLAN 20 to the Wi-Fi 5 radio and all other 5 GHz WLANs,
+including native and hidden adoption WLANs, to the Wi-Fi 6 radio. The
+2.4 GHz assignments stay as sent. The planner uses the VLAN bridge
+membership and the radio capabilities from iwinfo, falling back to the UCI
+`htmode` for idle radios. It keeps the controller's assignments if it cannot
+identify a distinct VHT/HE pair or the controller disables a 5 GHz radio.
+
+When both 5 GHz radios receive the same WLAN, the planner keeps the copy
+on the target radio. A lone copy moves with its settings. The next apply
+disables obsolete copies and may reload Wi-Fi.
+
+Only on this board, the planner keeps the 2.4 GHz radio's protocol family
+(for example, HE20 stays HE20 for `11nght20`) and takes the width from the
+controller. The 5 GHz radios use the standard protocol mapping with an
+80 MHz width limit on the Wi-Fi 5 radio. A fixed 5 GHz channel falls back to auto if
+the radio's `iw phy … channels` list lacks any part of the requested block.
+Hostapd handles DFS for fixed channels. A cached ACS choice must match the
+effective mode and pass the same check without DFS. If the probe fails,
+the planner keeps the controller's manual choice and ignores the cache.
+
 ### Ports: `if_table`, `port_table`
 
 Ports are the interfaces with a `device` link in sysfs, other than bridges,
