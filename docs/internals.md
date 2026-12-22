@@ -580,6 +580,10 @@ sets `country=US` on every managed radio, even if the controller sends
 a different country or omits it. Applying a country change reloads Wi-Fi.
 Use this build only where the US regulatory settings are appropriate.
 
+On all boards, a 2.4 GHz `ng` width setting keeps the radio's current
+protocol family when known. For example, `11nght20` keeps HE20, and
+`11nght40` changes HE20 to HE40.
+
 On the Linksys MX5300 (`board_name=linksys,mx5300`), this fork assigns
 5 GHz WLANs on VLAN 20 to the Wi-Fi 5 radio and all other 5 GHz WLANs,
 including native and hidden adoption WLANs, to the Wi-Fi 6 radio. The
@@ -592,9 +596,7 @@ When both 5 GHz radios receive the same WLAN, the planner keeps the copy
 on the target radio. A lone copy moves with its settings. The next apply
 disables obsolete copies and may reload Wi-Fi.
 
-Only on this board, the planner keeps the 2.4 GHz radio's protocol family
-(for example, HE20 stays HE20 for `11nght20`) and takes the width from the
-controller. The 5 GHz radios use the standard protocol mapping with an
+The 5 GHz radios use the standard protocol mapping with an
 80 MHz width limit on the Wi-Fi 5 radio. A fixed 5 GHz channel falls back to auto if
 the radio's `iw phy … channels` list lacks any part of the requested block.
 Hostapd handles DFS for fixed channels. A cached ACS choice must match the

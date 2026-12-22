@@ -163,6 +163,41 @@ func TestHTMode(t *testing.T) {
 	}
 }
 
+func TestPlanKeeps2GHzProtocolForNG(t *testing.T) {
+	for _, tc := range []struct {
+		name, board, current, request, want string
+	}{
+		{"Wi-Fi 6 stays at 20 MHz", "example,wifi6", "HE20", "11nght20", "HE20"},
+		{"Wi-Fi 6 changes width", "linksys,mx5500", "HE20", "11nght40", "HE40"},
+		{"Wi-Fi 7 changes width", "example,wifi7", "EHT40", "11nght20", "EHT20"},
+		{"Wi-Fi 4 stays Wi-Fi 4", "example,wifi4", "HT20", "11nght40", "HT40"},
+		{"unknown board keeps configured mode", "", "HE40", "ng20", "HE20"},
+		{"missing current mode", "", "", "11nght20", "HT20"},
+		{"explicit HE request", "example,wifi6", "HT20", "11axhe20", "HE20"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const key = "wireless.radio0.htmode"
+			cfg := Cfg{"radio.1.phyname": "wifi0", "radio.1.ieee_mode": tc.request}
+			cur := UCI{"wireless.radio0": "wifi-device", "wireless.radio0.band": "2g"}
+			if tc.current != "" {
+				cur[key] = tc.current
+			}
+			got := tc.current
+			for _, op := range Plan(cfg, cur, Features{BoardName: tc.board}).Ops {
+				if op.Key == key {
+					if tc.want == tc.current {
+						t.Fatalf("unexpected mode change: %v", op)
+					}
+					got = op.Value
+				}
+			}
+			if got != tc.want {
+				t.Errorf("planned mode %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestClampUnsupported(t *testing.T) {
 	c := cfg + "aaa.1.bss_transition=enabled\n"
 	for _, f := range []Features{{}, {V: true}} {

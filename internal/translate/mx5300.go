@@ -11,21 +11,10 @@ import (
 // MX5300Board identifies the physical board, regardless of the simulated model.
 const MX5300Board = "linksys,mx5300"
 
-// UniFi reports 11nght on 2.4 GHz even when the radio runs HE.
-// Keep its current family there and use the standard htmode mapping on 5 GHz.
-func (f Features) mx5300Radio(sec, band, current string, want map[string]string, r *Result) AutoChannel {
+// mx5300Radio checks the requested width and channel on a 5 GHz radio.
+func (f Features) mx5300Radio(sec, current string, want map[string]string, r *Result) AutoChannel {
 	pick := f.AutoChannel[sec]
 	mode := want["htmode"]
-	if band != "5g" {
-		if band == "2g" && mode != "" {
-			family := strings.TrimRight(current, "0123456789+-")
-			if family == "" {
-				family = f.mx5300Family(sec, mode)
-			}
-			want["htmode"] = family + strings.TrimLeft(mode, "VHET")
-		}
-		return pick
-	}
 	if mode == "" {
 		mode = current
 	} else if family, ok := strings.CutSuffix(mode, "160"); ok && f.mx5300Family(sec, current) == "VHT" {

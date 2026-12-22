@@ -217,12 +217,16 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
 		if ch := cfg[p+"channel"]; ch != "" {
 			want["channel"] = ch // "auto" or a number
 		}
-		if ht := htmode(mode, cur[k+"htmode"]); ht != "" {
+		currentMode := cur[k+"htmode"]
+		if band == "2g" && currentMode == "" {
+			currentMode = f.RadioFamily[sec]
+		}
+		if ht := htmode(mode, currentMode); ht != "" {
 			want["htmode"] = ht
 		}
 		a := f.AutoChannel[sec]
-		if f.BoardName == MX5300Board {
-			a = f.mx5300Radio(sec, band, cur[k+"htmode"], want, &r)
+		if f.BoardName == MX5300Board && band == "5g" {
+			a = f.mx5300Radio(sec, currentMode, want, &r)
 		}
 		// Automatic channel on 2.4 GHz: 1, 6 or 11, as a UniFi AP chooses. hostapd
 		// left alone also takes 12 and 13 where the country allows them.
@@ -609,9 +613,9 @@ func indices(cfg Cfg, top string) []string {
 }
 
 // htmode maps UniFi ieee_mode (11nght20, 11naht40, 11acvht80, ...) to
-// OpenWrt htmode. On a 5 GHz radio that already runs VHT, HE or EHT, n-mode
-// widths keep that mode at the new width (the UniFi names a U7PG2's AC radio
-// "na"). HT has no 80 or 160 MHz, so those widths are at least VHT.
+// OpenWrt htmode. UniFi uses "ng" on 2.4 GHz and "na" on 5 GHz even for
+// radios running newer protocols. Keep the current family for these width
+// settings. HT has no 80 or 160 MHz, so those widths are at least VHT.
 func htmode(mode, cur string) string {
 	if mode == "" {
 		return ""
@@ -629,7 +633,8 @@ func htmode(mode, cur string) string {
 	case strings.Contains(mode, "vht"):
 		return "VHT" + width
 	}
-	if strings.Contains(mode, "na") {
+	ngWidth := strings.Contains(mode, "ng") && (width == "20" || width == "40")
+	if strings.Contains(mode, "na") || ngWidth {
 		for _, fam := range []string{"EHT", "HE", "VHT"} {
 			if strings.HasPrefix(cur, fam) {
 				return fam + width
