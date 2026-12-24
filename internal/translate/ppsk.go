@@ -11,7 +11,7 @@ import (
 type privateKey struct{ index, key, vid string }
 
 // nil means ordinary security. An error must never fall through to wpa.psk.
-func privateKeys(c Cfg, n, enc, network string, f Features) ([]privateKey, string) {
+func privateKeys(c Cfg, n, enc, network, radio string, f Features) ([]privateKey, string) {
 	a, w := "aaa."+n+".", "wireless."+n+"."
 	p := a + "wpa.psk_file."
 	status := c[p+"status"]
@@ -69,7 +69,7 @@ func privateKeys(c Cfg, n, enc, network string, f Features) ([]privateKey, strin
 	}
 	// A nil map means the AP could not be read just now: Not a reason to
 	// switch a working WLAN off.
-	if hasTaggedKey(keys) && f.APVLAN != nil && !f.APVLAN[c[w+"parent"]] {
+	if hasTaggedKey(keys) && f.APVLAN != nil && !f.APVLAN[radio] {
 		return nil, "tagged PPSK requires AP/VLAN support, not confirmed by iw phy for this radio"
 	}
 	return keys, ""

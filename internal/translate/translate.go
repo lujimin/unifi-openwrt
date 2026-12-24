@@ -285,10 +285,14 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
 	wanted := map[iface]bool{}
 	reused := map[string]bool{}
 	keepPrivate := map[string]bool{}
-	vlanNet, _ := vlanNetworks(cfg, f) // VAP devname -> network of its VLAN (vlan.go)
+	vlanNet, vlans := vlanNetworks(cfg)
 	var targets map[string]string
+	radioNames := map[string]string{}
 	if f.BoardName == MX5300Board {
 		targets = mx5300Targets(cfg, cur, f, phyBand, vlanNet, &r)
+		for name, section := range f.Sections {
+			radioNames[section] = name
+		}
 	}
 	radioRates := map[string][]wlanRate{}
 	for _, n := range indices(cfg, "wireless") {
@@ -314,14 +318,15 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
 			r.Notes = append(r.Notes, fmt.Sprintf("wireless.%s (%q on %s): radio not on this AP, ignored", n, cfg[w+"ssid"], cfg[w+"parent"]))
 			continue
 		}
+		radio := cfg[w+"parent"]
 		if target := targets[n]; target != "" {
-			sec = target
+			sec, radio = target, radioNames[target]
 		}
 		ssid := wlanSSID(cfg, n)
 		wanted[iface{ssid, sec}] = true
 		ifs := findIface(cur, sec, ssid)
 		enc, note := encryption(cfg, a)
-		keys, problem := privateKeys(cfg, n, enc, vlanNet[cfg[w+"devname"]], f)
+		keys, problem := privateKeys(cfg, n, enc, vlanNet[cfg[w+"devname"]], radio, f)
 		if problem != "" {
 			enc, note = "", problem
 		}
@@ -479,6 +484,11 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
 			keepPrivate["wireless."+ifs] = true
 			r.Ops = append(r.Ops, diff(k, map[string]string{"dynamic_vlan": "1"}, cur, nil)...)
 			r.planPrivateKeys(cur, ifs, keys, keepPrivate)
+			for _, key := range keys {
+				if key.vid != "" {
+					vlans[key.vid] = true
+				}
+			}
 		} else if psk := cfg[a+"wpa.psk"]; psk != "" && enc != "none" {
 			if cur[k+"key"] != psk {
 				r.Ops = append(r.Ops, Op{Key: k + "key", Value: psk, Old: cur[k+"key"], Secret: true})
@@ -507,7 +517,7 @@ func Plan(cfg Cfg, cur UCI, f Features) Result {
 
 	r.Ops = append(r.Ops, planSystem(cfg, cur, &r)...)
 	r.Ops = append(r.Ops, planNetwork(cfg, cur, f.APAddr, &r)...)
-	r.Ops = append(r.Ops, planVLAN(cfg, cur, f, &r)...)
+	r.Ops = append(r.Ops, planVLAN(cfg, cur, f, vlans, &r)...)
 
 	seen := map[string]bool{}
 	for k := range cfg {

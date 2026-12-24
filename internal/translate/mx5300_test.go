@@ -231,3 +231,36 @@ func TestMX5300Only(t *testing.T) {
 		}
 	}
 }
+
+func TestMX5300ChecksPPSKOnDestination(t *testing.T) {
+	cfg := ParseCfg(privateCfg)
+	cfg["radio.2.phyname"] = "wifi1"
+	delete(cfg, "radio.1.ieee_mode")
+	for _, tc := range []struct {
+		name      string
+		supported string
+		want      bool
+	}{
+		{"destination supports AP VLAN", "wifi1", true},
+		{"only source supports AP VLAN", "wifi0", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			features := Features{
+				BoardName:   MX5300Board,
+				Phys:        map[string]string{"wifi0": "5g", "wifi1": "5g"},
+				Sections:    map[string]string{"wifi0": "radio0", "wifi1": "radio1"},
+				RadioFamily: map[string]string{"radio0": "VHT", "radio1": "HE"},
+				APVLAN:      map[string]bool{tc.supported: true},
+				UplinkPort:  "eth0",
+			}
+			var station, bridge bool
+			for _, op := range Plan(cfg, UCI{}, features).Ops {
+				station = station || op.Key == "wireless.uowppsk_unifi_radio1_1_s1" && op.Value == "wifi-station"
+				bridge = bridge || op.Key == "network.uowvlan77" && op.Value == "device"
+			}
+			if station != tc.want || bridge != tc.want {
+				t.Errorf("planned destination PPSK station = %t, VLAN bridge = %t, want both %t", station, bridge, tc.want)
+			}
+		})
+	}
+}

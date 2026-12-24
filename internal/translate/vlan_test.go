@@ -15,15 +15,15 @@ func TestVLAN(t *testing.T) {
 		"bridge.1.devname": "br0", "bridge.1.port.1.devname": "eth0", "bridge.1.port.2.devname": "wifi0ap0",
 		"bridge.2.devname": "br0.77", "bridge.2.port.1.devname": "wifi0ap5", "bridge.2.port.3.devname": "eth0.77",
 	}
-	netOf, ids := vlanNetworks(cfg, Features{})
-	if netOf["wifi0ap5"] != "uow77" || netOf["wifi0ap0"] != "" || len(ids) != 1 || ids[0] != "77" {
+	netOf, ids := vlanNetworks(cfg)
+	if netOf["wifi0ap5"] != "uow77" || netOf["wifi0ap0"] != "" || len(ids) != 1 || !ids["77"] {
 		t.Fatalf("vlanNetworks: %v %v", netOf, ids)
 	}
 	cur := UCI{"network.cfg030f15": "device", "network.cfg030f15.name": "br-lan", "network.cfg030f15.ports": "lan1",
 		"network.lan": "interface", "network.uow12": "interface", "network.uowvlan12": "device", "network.uowvlan12.name": "br-uow12"}
 	var r Result
 	got := map[string]string{}
-	for _, o := range planVLAN(cfg, cur, Features{}, &r) {
+	for _, o := range planVLAN(cfg, cur, Features{}, ids, &r) {
 		switch {
 		case o.Del:
 			got[o.Key] = "<del>"
@@ -53,7 +53,7 @@ func TestVLAN(t *testing.T) {
 	cur2 := UCI{"network.d": "device", "network.d.name": "br-lan", "network.d.ports": "lan1",
 		"network.uowvlan77": "device", "network.uowvlan77.name": "br-uow77", "network.uowvlan77.type": "bridge",
 		"network.uowvlan77.ports": "lan1.77", "network.uow77": "interface", "network.uow77.device": "br-uow77", "network.uow77.proto": "none"}
-	if ops := planVLAN(cfg, cur2, Features{}, &r); len(ops) != 0 {
+	if ops := planVLAN(cfg, cur2, Features{}, ids, &r); len(ops) != 0 {
 		t.Errorf("idempotent: %v", ops)
 	}
 }
@@ -66,7 +66,8 @@ func TestVLANUplinkPort(t *testing.T) {
 	cur := UCI{"network.d": "device", "network.d.name": "br-lan", "network.d.ports": "lan wan"}
 	var r Result
 	got := ""
-	for _, o := range planVLAN(cfg, cur, Features{UplinkPort: "wan"}, &r) {
+	_, ids := vlanNetworks(cfg)
+	for _, o := range planVLAN(cfg, cur, Features{UplinkPort: "wan"}, ids, &r) {
 		if o.Key == "network.uowvlan77.ports" && len(o.List) == 1 {
 			got = o.List[0]
 		}
@@ -87,7 +88,8 @@ type vlanPlan struct {
 func runPlanVLAN(cfg Cfg, cur UCI, f Features) vlanPlan {
 	p := vlanPlan{vals: map[string]string{}, lists: map[string][]string{}, dels: map[string]bool{}}
 	var r Result
-	p.ops = planVLAN(cfg, cur, f, &r)
+	_, ids := vlanNetworks(cfg)
+	p.ops = planVLAN(cfg, cur, f, ids, &r)
 	p.notes = r.Notes
 	for _, o := range p.ops {
 		switch {
@@ -299,8 +301,8 @@ func TestVLANIDValidation(t *testing.T) {
 		"bridge.5.devname": "br0.4094", "bridge.5.port.1.devname": "wifi0ap4",
 		"bridge.6.devname": "br0.1", "bridge.6.port.1.devname": "wifi0ap5",
 	}
-	netOf, ids := vlanNetworks(cfg, Features{})
-	if !slices.Equal(ids, []string{"4094"}) || netOf["wifi0ap4"] != "uow4094" || len(netOf) != 1 {
+	netOf, ids := vlanNetworks(cfg)
+	if (len(ids) != 1 || !ids["4094"]) || netOf["wifi0ap4"] != "uow4094" || len(netOf) != 1 {
 		t.Fatalf("vlanNetworks = (%v, %v), want only VLAN 4094 (skipping invalid IDs and VLAN 1)", netOf, ids)
 	}
 	// WLAN on VLAN 1 must never create uowvlan1 or uow1 (br-lan.1 belongs to network.lan).
@@ -561,9 +563,10 @@ func TestVLANUserFilteredBridge(t *testing.T) {
 			"network.bv1": "bridge-vlan", "network.bv1.device": "br-lan", "network.bv1.vlan": "1", "network.bv1.ports": "lan1:u*",
 			"network.lan": "interface", "network.lan.device": "br-lan.1"}
 	}
+	_, ids := vlanNetworks(cfg)
 	ports := func(cur UCI) string {
 		var r Result
-		for _, o := range planVLAN(cfg, cur, Features{}, &r) {
+		for _, o := range planVLAN(cfg, cur, Features{}, ids, &r) {
 			if o.Key == "network.uowvlan77.ports" && o.List != nil {
 				return o.List[0]
 			}

@@ -353,7 +353,7 @@ UOW-ACS high 5g
 	}
 }
 
-func TestMX5300IdleRadio(t *testing.T) {
+func TestIdleRadioPhyFromDeviceMapping(t *testing.T) {
 	for _, board := range []string{"linksys,mx5300", "linksys,whw01"} {
 		out := `=== board
 {"board_name":"` + board + `"}
@@ -366,7 +366,7 @@ radio0 phy2
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(s.Radios) != 1 || (s.Radios[0].Phy == "phy2") != (board == "linksys,mx5300") {
+		if len(s.Radios) != 1 || s.Radios[0].Phy != "phy2" {
 			t.Fatalf("%s: unexpected idle radio mapping", board)
 		}
 	}
